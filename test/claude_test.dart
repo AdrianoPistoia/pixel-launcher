@@ -191,6 +191,25 @@ void main() {
     );
   });
 
+  test('uso: el porcentaje real sale de unifiedWindows del rate_limit_info', () {
+    final w = usageWindows({
+      'status': 'allowed',
+      'resetsAt': 1796946600,
+      'rateLimitType': 'five_hour',
+      'unifiedWindows': {
+        'five_hour': {'utilization': 0.25, 'resetsAt': 1796946600, 'status': 'allowed'},
+        'seven_day': {'utilization': 0.03, 'resetsAt': 1797332400, 'status': 'allowed'},
+      },
+    });
+    expect(usagePct(w['five_hour']!), closeTo(25, 1e-9));
+    expect(usagePct(w['seven_day']!), closeTo(3, 1e-9));
+    expect(w['five_hour']!.containsKey('unifiedWindows'), isFalse);
+    // sin unifiedWindows queda lo de arriba (solo status y resetsAt)
+    final top = usageWindows({'status': 'allowed', 'rateLimitType': 'five_hour', 'resetsAt': 5});
+    expect(usagePct(top['five_hour']!), isNull);
+    expect(usageWindows({}), isEmpty);
+  });
+
   test('uso: 5 horas, semanal y Fable salen del último rate_limit_info', () {
     final u = {
       'five_hour': {'utilization': 0.42, 'resetsAt': 1000},

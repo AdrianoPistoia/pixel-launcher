@@ -12,7 +12,7 @@ const PORT = +process.env.PORT || 8765;
 const STYLE = 'En este chat cada comando se muestra como una caja con un TÍTULO. Al usar Bash (o cualquier tool con campo `description`) completá siempre `description` con 3 a 6 palabras en español que digan el OBJETIVO del comando, no qué hace (ej. "Instalar dependencias", "Ver qué ocupa espacio"). Ese título es lo que ve el usuario: no empieces los scripts con comentarios que expliquen para qué son.';
 const EXTRA = (process.env.CLAUDE_BRIDGE_ARGS || '').split(/\s+/).filter(Boolean); // ej. "--model haiku" (solo test)
 // Sube este número cuando cambie el protocolo: el launcher reinicia solo el puente viejo.
-const VERSION = 6;
+const VERSION = 7;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 fs.mkdirSync(DIR, { recursive: true });
@@ -61,6 +61,77 @@ const lines = cb => {
   };
 };
 
+// ─── Plugin "pixel-terminal" ─────────────────────────────────────────────────
+// Va embebido acá para que el launcher siga mandando un solo archivo (bridge.js). Se reescribe en cada arranque
+// del puente y se carga con --plugin-dir (en el lugar, sin red ni caché). Corre dentro de `claude -p`: hooks y skills
+// sí; monitores y mods no (la interfaz es la del launcher).
+const PLUGIN_DIR = path.join(DIR, 'plugin');
+const USAGE_FILE = path.join(DIR, 'usage.json'); // último rate_limit_info: el USO del launcher muestra datos reales al abrir
+const PLUGIN_FILES = {
+  '.claude-plugin/plugin.json': JSON.stringify({
+    name: 'pixel-terminal',
+    description: 'Guardas y flujos de la pestaña TERMINAL del Pixel Launcher',
+    version: '1.0.0',
+  }, null, 2),
+  'hooks/hooks.json': JSON.stringify({
+    hooks: {
+      PreToolUse: [{
+        matcher: 'Bash|Read|Glob|Grep|LS',
+        hooks: [{ type: 'command', command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/guard.js'], timeout: 10 }],
+      }],
+    },
+  }, null, 2),
+  // Decide sin depender del launcher (si Android lo mata, `approve` falla): lecturas libres y lo claramente destructivo
+  // se niega antes del diálogo. Lo demás sigue por `approve` (política de riesgo en lib/claude.dart, `decide`).
+  'hooks/guard.js': String.raw`let d = '';
+process.stdin.on('data', c => (d += c)).on('end', () => {
+  let e = {};
+  try { e = JSON.parse(d); } catch {}
+  const out = (permissionDecision, permissionDecisionReason) =>
+    console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } }));
+  const t = e.tool_name, c = String((e.tool_input || {}).command || '');
+  if (t === 'Bash') {
+    if (/git\s+push\b[^;&|\n]*(--force\b|--force-with-lease|\s-f\b)/.test(c))
+      return out('deny', 'Nunca git push --force (regla del repo). Usá git pull --rebase y push normal, o preguntale al usuario.');
+    if (/\brm\s+-[a-zA-Z]*[rR][a-zA-Z]*\s+(--\s+)?(\/|~|\$HOME|\/sdcard|\/storage|\/data)\/?\*?(\s|$|[;&|])/.test(c))
+      return out('deny', 'rm -r sobre la raíz, el HOME o el almacenamiento del teléfono está bloqueado. Borrá archivos concretos.');
+    return;
+  }
+  if (['Read', 'Glob', 'Grep', 'LS'].includes(t)) out('allow', 'lectura libre');
+});
+`,
+  'skills/build-apk/SKILL.md': `---
+name: build-apk
+description: Compilar el APK debug de un proyecto Flutter desde el teléfono (Termux/Debian arm64) y mandarlo a instalar. Usar solo cuando el usuario pida compilar o instalar el APK, nunca después de cada cambio.
+---
+
+# Compilar e instalar desde el teléfono
+
+Compilá solo si el usuario lo pidió o si hay varios cambios acumulados y te dijo que sí. Cada build tarda minutos.
+
+1. Antes: \`flutter analyze && flutter test\`.
+2. En arm64 solo sale debug: \`flutter build apk --debug --split-per-abi --target-platform android-arm64\`.
+   Los comandos largos van desacoplados: \`setsid nohup <comando> > /tmp/build.log 2>&1 &\`, y mirás \`tail /tmp/build.log\`.
+3. Copiá \`build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk\` a \`/sdcard/Download/\`.
+4. Instalalo con la tool \`install_apk\` del launcher (path dentro de /sdcard). Responde antes de instalar: el usuario confirma en el teléfono.
+5. Si falla por la firma, la keystore debug tiene que ser la misma que la de la PC (\`~/.android/debug.keystore\`).
+`,
+};
+
+function installPlugin() {
+  try {
+    for (const [rel, body] of Object.entries(PLUGIN_FILES)) {
+      const f = path.join(PLUGIN_DIR, rel);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, body);
+    }
+    return true;
+  } catch (e) { say('-', 'plugin', e.message); return false; }
+}
+const pluginOk = installPlugin();
+
+function savedUsage() { try { return JSON.parse(fs.readFileSync(USAGE_FILE, 'utf8')); } catch { return undefined; } }
+
 // Transcript de Claude: ~/.claude/projects/<cwd con todo no-alfanumérico -> '-'>/<id>.jsonl.
 // Si el escapado no coincide (paths largos, symlinks) busca el id en todas las carpetas.
 const transcript = (id, cwd) => {
@@ -75,6 +146,7 @@ function start(s) {
   const mcp = { mcpServers: { launcher: { type: 'http', url: `http://127.0.0.1:8766/mcp?session=${s.id}&cwd=${encodeURIComponent(s.cwd)}`, headers: { Authorization: 'Bearer ' + TOKEN } } } };
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', // texto en vivo (stream_event)
     '--append-system-prompt', STYLE,
+    ...(pluginOk ? ['--plugin-dir', PLUGIN_DIR] : []),
     '--mcp-config', JSON.stringify(mcp), '--permission-prompt-tool', 'mcp__launcher__approve',
     '--add-dir', path.join(DIR, 'attachments'), // adjuntos: Claude los lee desde ahí sin pedir permiso de carpeta
     ...(transcript(s.id, s.cwd) ? ['--resume', s.id] : ['--session-id', s.id]), ...EXTRA];
@@ -88,6 +160,8 @@ function start(s) {
   child.stdout.on('data', lines(l => {
     let event; try { event = JSON.parse(l); } catch { return say(s.id, 'stdout no-JSON:', l.slice(0, 200)); }
     if (event.type === 'result') p.busy = false;
+    if (event.type === 'rate_limit_event' && event.rate_limit_info)
+      fs.writeFile(USAGE_FILE, JSON.stringify({ ts: Date.now(), info: event.rate_limit_info }), () => {});
     broadcast(s.id, { op: 'event', id: s.id, event });
     if (event.type === 'result' && p.stale) child.kill(); // ver el reconectar del launcher, abajo
   }));
@@ -107,7 +181,7 @@ function handle(sock, m) {
     const list = [...sessions.values()].sort((a, b) => b.updated - a.updated).map(s => ({ ...s, running: procs.has(s.id) }));
     return send(sock, { op: 'sessions', list });
   }
-  if (op === 'hello') return send(sock, { op: 'hello', version: VERSION });
+  if (op === 'hello') return send(sock, { op: 'hello', version: VERSION, usage: savedUsage() });
   if (op === 'file') {
     // Un archivo que generó Claude (en Debian), para que el launcher lo abra con otra app. Tope de 25 MB.
     const reply = o => send(sock, { op: 'file', req: m.req, path: m.path, ...o });

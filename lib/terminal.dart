@@ -546,7 +546,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
             ('Fable', 'fable'),
           ])
             _usageRow(name, usageOf(bridge.usage, key)),
-          _hint('Se actualiza cuando Claude responde. Sin datos = todavía no mandó el aviso de límite.'),
+          _hint('Datos reales de tu plan: se actualizan en cada respuesta de Claude y se guardan en el puente.'),
           const SizedBox(height: 8),
           PixelTile(autofocus: true, label: 'CERRAR', onTap: () => Navigator.pop(c)),
         ],

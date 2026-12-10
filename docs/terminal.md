@@ -127,3 +127,21 @@ sin él sale con versionCode 2 y Android rechaza el downgrade (`-d` no sirve si 
 la PC, por adb Wi-Fi, conviene el release arm64 (17 MB): el debug pesa 158 MB y la conexión se corta.
 Instalar el launcher lo cierra; Android lo vuelve a abrir, la pestaña reconecta y la sesión sigue (vive en
 Termux). Si el build nuevo no arranca, el launcher del sistema queda de respaldo.
+
+## Plugin `pixel-terminal` y uso del plan
+
+`bridge.js` lleva embebido un plugin (`PLUGIN_FILES`) que reescribe en `~/.pixel/plugin/` cada vez que arranca y carga con
+`--plugin-dir` (en el lugar, sin red ni caché). Es a nivel sesión y no del repo: las sesiones corren en la carpeta que
+elijas, así que un `.claude/` del repo no les llegaría. Bajo `claude -p` corren hooks y skills; monitores y mods no.
+
+- Hook `PreToolUse` (`hooks/guard.js`, node): libera `Read/Glob/Grep/LS` sin pasar por el launcher (si Android lo mata,
+  `approve` falla) y niega `git push --force` y `rm -r` sobre la raíz, el HOME o el almacenamiento. Todo lo demás sigue por
+  `approve` (`decide` en `lib/claude.dart`).
+- Skill `build-apk`: el flujo de compilar (solo debug en arm64) e instalar con `install_apk`; solo a pedido.
+- El estilo de títulos de las cajas (`STYLE`) sigue por `--append-system-prompt`: la UI depende de él y una skill no se
+  carga siempre.
+
+**USO**: el porcentaje real viene en `rate_limit_event.rate_limit_info.unifiedWindows.<five_hour|seven_day…>.utilization`
+(fracción 0–1) con su `resetsAt`; el nivel de arriba solo trae `status`. `usageWindows` (`lib/claude.dart`) las separa por
+nombre. El puente guarda el último aviso en `~/.pixel/usage.json` y lo manda en `hello`, así el diálogo muestra datos al
+abrir el launcher aunque todavía no hayas escrito nada. El dato llega en cada turno (al primer response de la API).

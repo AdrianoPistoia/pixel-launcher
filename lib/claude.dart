@@ -119,6 +119,20 @@ Map<String, dynamic>? usageOf(Map<String, Map<String, dynamic>> usage, String wh
     ? usage.entries.where((e) => e.key.toLowerCase().contains('fable')).map((e) => e.value).firstOrNull
     : usage[which];
 
+/// Ventanas de uso que trae un `rate_limit_info`, por nombre (five_hour, seven_day…). El porcentaje real viene en
+/// `unifiedWindows.<ventana>.utilization` (fracción 0–1); el nivel de arriba solo trae `status` y `resetsAt`.
+Map<String, Map<String, dynamic>> usageWindows(Map info) {
+  final out = <String, Map<String, dynamic>>{};
+  if (info['rateLimitType'] != null) out['${info['rateLimitType']}'] = Map<String, dynamic>.from(info)..remove('unifiedWindows');
+  final w = info['unifiedWindows'];
+  if (w is Map) {
+    for (final e in w.entries) {
+      if (e.value is Map) out['${e.key}'] = Map<String, dynamic>.from(e.value as Map);
+    }
+  }
+  return out;
+}
+
 /// Porcentaje usado (0–100) si Claude lo informó; acepta fracción (0–1) o porcentaje.
 double? usagePct(Map info) {
   final u = info['utilization'];
@@ -160,7 +174,7 @@ class Bridge extends ChangeNotifier {
   final events = <String, List<Map<String, dynamic>>>{}; // id → eventos de stream-json
   final busy = <String>{}; // sesiones con un turno en curso
   final live = <String, String>{}; // texto de la respuesta que Claude está escribiendo ahora (stream), por sesión
-  final usage = <String, Map<String, dynamic>>{}; // último rate_limit_info por rateLimitType (five_hour, seven_day…)
+  final usage = <String, Map<String, dynamic>>{}; // última ventana de uso por nombre (five_hour, seven_day…), ver usageWindows
   final approvedTurn = <String>{}; // sesiones con lo de bajo riesgo aprobado hasta el próximo mensaje
   final _open = <String, String>{}; // suscripciones id → cwd; se renuevan al reconectar
   String? status; // último aviso o error, para mostrar en la pestaña
@@ -268,8 +282,8 @@ class Bridge extends ChangeNotifier {
         if (ev['type'] == 'assistant' || ev['type'] == 'result') live.remove(id);
         (events[id!] ??= []).add(ev);
         if (ev['type'] == 'rate_limit_event' && ev['rate_limit_info'] is Map) {
-          final i = Map<String, dynamic>.from(ev['rate_limit_info'] as Map);
-          usage['${i['rateLimitType'] ?? 'unknown'}'] = i..['seen'] = DateTime.now().millisecondsSinceEpoch;
+          final now = DateTime.now().millisecondsSinceEpoch;
+          usageWindows(ev['rate_limit_info'] as Map).forEach((k, v) => usage[k] = v..['seen'] = now);
         }
         if (ev['type'] == 'result') busy.remove(id);
         if (ev['type'] == 'system' && ev['subtype'] == 'init') busy.add(id);
@@ -280,6 +294,11 @@ class Bridge extends ChangeNotifier {
       case 'hello':
         final v = RegExp(r'const VERSION = (\d+)').firstMatch(_bridgeSource)?[1];
         if ('${m['version']}' != v) _restartOld();
+        // último aviso de límite que guardó el puente: el USO muestra datos reales aunque todavía no hayas mandado nada
+        final saved = m['usage'];
+        if (saved is Map && saved['info'] is Map) {
+          usageWindows(saved['info'] as Map).forEach((k, v) => usage.putIfAbsent(k, () => v..['seen'] = saved['ts']));
+        }
       case 'file':
         _files.remove(m['req'])?.complete(m);
       case 'error':
