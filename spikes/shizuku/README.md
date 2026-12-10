@@ -59,4 +59,34 @@ Probar **A** (S1→S5). Si la estabilidad (S3/S4) es mala, ir a **B**. **C** com
 Mientras tanto, Shizuku se queda: es lo que funciona hoy.
 
 ## Estado
-Solo investigación. Datos del equipo: Android 16 (SDK 36), RedMagic NX779J, depuración inalámbrica activa.
+Datos del equipo: Android 16 (SDK 36), RedMagic NX779J, depuración inalámbrica activa (`adb_wifi_enabled` = 1).
+
+### Verificado (2026-12-10, leyendo los repos por la API de GitHub)
+- **Shizuku: Apache-2.0** (spdx de RikkaApps/Shizuku). Último push al repo: 2025-06-18.
+- **libadb-android: licencia dual GPL-3.0-or-later OR Apache-2.0** (README, sección de contribuciones; la API de
+  GitHub la marca NOASSERTION). Se puede usar bajo Apache-2.0. Versión del README: `3.1.1` por JitPack; necesita
+  `sun-security-android` (para generar el certificado) y `conscrypt-android:2.5.3` (TLS 1.3 del emparejado).
+- **dadb: Apache-2.0**, activo (último push 2026-06-22).
+- API de libadb-android: `pair(host, puerto, código)`, `connectTls(Context, timeout)` (descubre host:puerto por
+  mDNS solo), `openStream("shell:<cmd>")`. Esto cubre S1 y la mitad de S2 sin escribir el NSD a mano.
+- Los nombres de clase de Shizuku (`rikka.shizuku.server.ShizukuService`) **siguen sin confirmar** contra el repo.
+
+### Hecho en esta sesión
+- `s1-adb/`: proyecto Android descartable (Java, AGP 8.9.1, minSdk 30) con una pantalla: buscar puerto de
+  emparejado por NSD, emparejar a 127.0.0.1, conectar con `connectTls`, correr un comando, ver estado. Loguea
+  tiempos en ms. Guarda clave y certificado en `filesDir` para medir S3. **No está compilado ni probado**: puede
+  tener errores de compilación (no hay compilación hecha todavía).
+- Compilar (pendiente de OK del usuario): `/root/launcher/android/gradlew -p /root/launcher/spikes/shizuku/s1-adb assembleDebug`
+  (reusa el wrapper del launcher; no toca su proyecto).
+
+### Límites de esta sesión (no se pudo medir)
+- El `adb` de `/root/android-sdk/platform-tools` es x86-64 y este proot es aarch64: **no corre**. No hay adb
+  desde acá. Todo lo que dependa de emparejar, conectar y reiniciar lo tiene que correr el usuario en el
+  teléfono con la app de prueba.
+- Sin mediciones todavía: S1 (tiempo de conexión, Wi-Fi apagado), S2 (NSD), S3, S4, S5, S6. Nada de eso es
+  resultado: son hipótesis.
+
+### Próximo paso
+1. El usuario da OK para compilar `s1-adb` e instalarlo a mano.
+2. Probar en el teléfono: botones 1→4; anotar `pair`, `connectTls`, ms, y repetir con Wi-Fi apagado y tras reiniciar.
+3. Con esos números decidir A vs B (ver "Decisión provisoria", sin cambios).
