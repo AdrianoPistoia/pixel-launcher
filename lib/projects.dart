@@ -7,7 +7,8 @@ import 'claude.dart' show uuid4;
 
 /// Proyectos de la lista de sesiones de TERMINAL: carpetas con nombre que agrupan sesiones.
 /// Solo organizan la vista (las sesiones viven en el puente). Se guardan como JSON:
-/// [{id, name, open, ids: [sessionId…]}]. Una sesión está en un proyecto como mucho.
+/// [{id, name, open, parent?, ids: [sessionId…]}]. Una sesión está en un proyecto como mucho; un proyecto
+/// puede estar dentro de otro (`parent` = id del padre, null = raíz) y así arma subproyectos.
 class SessionProjects extends ChangeNotifier {
   List<Map<String, dynamic>> list = [];
 
@@ -71,8 +72,98 @@ class SessionProjects extends ChangeNotifier {
 
   List<String> idsOf(Map<String, dynamic> p) => p['ids'] as List<String>;
 
-  /// Proyecto nuevo con las sesiones [ids] (salen de donde estaban; vacío = proyecto vacío). Devuelve su id.
-  String create(String name, List<String> ids) {
+  /// Los nombres no llevan '/': es el separador de las rutas ("Padre/Hijo").
+  static String clean(String name) => name.replaceAll('/', '-').trim();
+
+  String? parentOf(Map<String, dynamic> p) => p['parent'] as String?;
+
+  /// Subproyectos directos de [parent] (null = los de la raíz), en el orden de creación.
+  List<Map<String, dynamic>> children(String? parent) => [
+    for (final p in list)
+      if (parentOf(p) == parent) p,
+  ];
+
+  /// ¿[id] es [ancestor] o está adentro de él (a cualquier profundidad)?
+  bool isUnder(String id, String ancestor) {
+    String? cur = id;
+    for (var i = 0; cur != null && i <= list.length; i++) {
+      if (cur == ancestor) return true;
+      final p = byId(cur);
+      cur = p == null ? null : parentOf(p);
+    }
+    return false;
+  }
+
+  int depthOf(Map<String, dynamic> p) {
+    var d = 0;
+    for (var q = parentOf(p); q != null && d <= list.length; d++) {
+      q = byId(q) == null ? null : parentOf(byId(q)!);
+    }
+    return d;
+  }
+
+  /// "Padre/Hijo/Nieto" de un proyecto.
+  String pathOf(Map<String, dynamic> p) {
+    final names = <String>[];
+    Map<String, dynamic>? q = p;
+    for (var i = 0; q != null && i <= list.length; i++) {
+      names.insert(0, '${q['name']}');
+      q = parentOf(q) == null ? null : byId(parentOf(q)!);
+    }
+    return names.join('/');
+  }
+
+  /// Sesiones del proyecto y de todos sus subproyectos.
+  int totalIn(Map<String, dynamic> p) =>
+      idsOf(p).length + children(p['id'] as String).fold(0, (n, c) => n + totalIn(c));
+
+  /// Un proyecto por id, por ruta ("Padre/Hijo", sin distinguir mayúsculas) o por nombre si es único.
+  Map<String, dynamic>? resolve(String ref) {
+    ref = ref.trim();
+    if (ref.isEmpty) return null;
+    final direct = byId(ref);
+    if (direct != null) return direct;
+    final parts = [for (final s in ref.split('/')) if (s.trim().isNotEmpty) s.trim().toLowerCase()];
+    Map<String, dynamic>? cur;
+    for (final part in parts) {
+      cur = children(cur?['id'] as String?).where((c) => '${c['name']}'.toLowerCase() == part).firstOrNull;
+      if (cur == null) break;
+    }
+    if (cur != null) return cur;
+    if (parts.length == 1) {
+      final same = list.where((c) => '${c['name']}'.toLowerCase() == parts[0]).toList();
+      if (same.length == 1) return same[0];
+    }
+    return null;
+  }
+
+  /// Como [resolve], pero crea lo que falte de la ruta. Devuelve el id del último.
+  String ensurePath(String path) {
+    final found = resolve(path);
+    if (found != null) return found['id'] as String;
+    String? parent;
+    for (final seg in path.split('/').map((s) => s.trim()).where((s) => s.isNotEmpty)) {
+      final hit = children(parent).where((c) => '${c['name']}'.toLowerCase() == seg.toLowerCase()).firstOrNull;
+      parent = hit?['id'] as String? ?? create(seg, const [], parent: parent);
+    }
+    if (parent == null) throw 'Nombre de proyecto vacío';
+    return parent;
+  }
+
+  /// Mete el proyecto [id] adentro de [parent] (null = a la raíz). False si no existe o armaría un ciclo.
+  bool moveProject(String id, String? parent) {
+    final p = byId(id);
+    if (p == null || (parent != null && (byId(parent) == null || isUnder(parent, id)))) return false;
+    p['parent'] = parent;
+    if (parent != null) byId(parent)!['open'] = true;
+    _save();
+    return true;
+  }
+
+  /// Proyecto nuevo con las sesiones [ids] (salen de donde estaban; vacío = proyecto vacío), opcionalmente
+  /// dentro de [parent]. Devuelve su id.
+  String create(String name, List<String> ids, {String? parent}) {
+    name = clean(name);
     for (final s in ids) {
       _take(s);
     }
@@ -81,6 +172,7 @@ class SessionProjects extends ChangeNotifier {
       'id': id,
       'name': name,
       'open': true,
+      'parent': ?(parent != null && byId(parent) != null ? parent : null),
       'ids': [...ids],
     });
     _save();
@@ -110,7 +202,7 @@ class SessionProjects extends ChangeNotifier {
   }
 
   void rename(String project, String name) {
-    byId(project)?['name'] = name;
+    byId(project)?['name'] = clean(name);
     _save();
   }
 
@@ -121,8 +213,12 @@ class SessionProjects extends ChangeNotifier {
     _save();
   }
 
-  /// Borra el proyecto; sus sesiones quedan sueltas (no se borran).
+  /// Borra el proyecto; sus sesiones quedan sueltas (no se borran) y sus subproyectos suben un nivel.
   void delete(String project) {
+    final up = byId(project)?['parent'];
+    for (final c in children(project)) {
+      c['parent'] = up;
+    }
     list.removeWhere((p) => p['id'] == project);
     _save();
   }

@@ -430,7 +430,8 @@ String bareTool(String tool) => tool.startsWith('mcp__launcher__') ? tool.substr
 
 const _free = {
   'Read', 'Glob', 'Grep', 'LS', 'WebFetch', 'WebSearch', 'TodoWrite', 'Task', 'NotebookRead', //
-  'BashOutput', 'apps', 'launch_app', 'tabs_get', // ExitPlanMode no: el plan se muestra y se aprueba (_approve)
+  'BashOutput', 'apps', 'launch_app', 'tabs_get', 'projects_get', 'project_new', 'project_move', 'session_move', // organizar la lista no destruye nada
+  // ExitPlanMode no: el plan se muestra y se aprueba (_approve)
 };
 final _shellRead = RegExp(r'^\s*(settings\s+(get|list)|dumpsys|pm\s+(list|path)|getprop|cmd\s+package\s+list)\b');
 final _chained = RegExp(r'[;&|>`\n]|\$\(');
@@ -486,6 +487,31 @@ List<String> commandsFrom(Map init) {
   return {...skills, ...all}.toList();
 }
 
+/// Comandos que contienen [q] (sin importar mayúsculas ni la barra del principio); los que empiezan con [q] primero.
+List<String> filterCommands(List<String> all, String q) {
+  q = q.trim().toLowerCase().replaceFirst(RegExp('^/'), '');
+  if (q.isEmpty) return all;
+  final hits = [
+    for (final c in all)
+      if (c.toLowerCase().contains(q)) c,
+  ];
+  return [...hits.where((c) => c.toLowerCase().startsWith(q)), ...hits.where((c) => !c.toLowerCase().startsWith(q))];
+}
+
+/// Las últimas [n] tools que llamó Claude en [events] (de la más nueva a la más vieja).
+List<({String name, Map input})> recentToolCalls(List<Map> events, {int n = 15}) {
+  final out = <({String name, Map input})>[];
+  for (final ev in events.reversed) {
+    if (ev['type'] != 'assistant') continue;
+    for (final b in blocksOf(ev).toList().reversed) {
+      if (b['type'] != 'tool_use') continue;
+      out.add((name: '${b['name']}', input: b['input'] is Map ? b['input'] as Map : const {}));
+      if (out.length == n) return out;
+    }
+  }
+  return out;
+}
+
 /// Qué tool, sobre qué y qué puede romper: el texto del diálogo de permiso.
 String repercussions(String tool, Map input) {
   final t = bareTool(tool);
@@ -517,6 +543,11 @@ Map<String, Object> _schema(Map<String, String> props, {bool why = false}) => {
       },
   },
   'required': props.keys.toList(),
+};
+
+const _whyProp = {
+  'type': 'string',
+  'description': 'Objetivo de esta llamada en 3 a 6 palabras en español (es el título que ve el usuario).',
 };
 
 final _tools = [
@@ -553,8 +584,8 @@ final _tools = [
   {
     'name': 'session_new',
     'description':
-        'Crea una sesión nueva de Claude en el launcher y le manda el mensaje inicial. Con `project` la mete en ese '
-        'proyecto de la lista de sesiones (lo crea si no existe). El mensaje tiene que bastarse solo: la sesión nueva '
+        'Crea una sesión nueva de Claude en el launcher y le manda el mensaje inicial. Con `project` (nombre o ruta '
+        '"Padre/Hijo") la mete en ese proyecto de la lista de sesiones (lo crea, con sus padres, si no existe). El mensaje tiene que bastarse solo: la sesión nueva '
         'no ve esta conversación. `cwd` (opcional): carpeta absoluta; por defecto la de la sesión que llama.',
     'inputSchema': _schema({'message': 'string'}, why: true)
       ..['properties'] = {
@@ -562,6 +593,58 @@ final _tools = [
         'project': {'type': 'string', 'description': 'Nombre del proyecto donde va la sesión nueva (opcional).'},
         'cwd': {'type': 'string', 'description': 'Carpeta absoluta de la sesión nueva (opcional).'},
       },
+  },
+  {
+    'name': 'projects_get',
+    'description':
+        'Árbol de proyectos de la lista de sesiones (JSON): cada proyecto con su `path` ("Padre/Hijo"), sus sesiones '
+        '(id, title, cwd) y sus subproyectos, más las sesiones sueltas en `loose`.',
+    'inputSchema': _schema({}),
+  },
+  {
+    'name': 'project_new',
+    'description':
+        'Crea un proyecto vacío en la lista de sesiones; con `parent` (nombre, ruta "Padre/Hijo" o id) es un '
+        'subproyecto de ese. Si ya existe uno con ese nombre en ese lugar, no duplica.',
+    'inputSchema': {
+      'type': 'object',
+      'properties': {
+        'name': {'type': 'string', 'description': 'Nombre del proyecto (sin "/").'},
+        'parent': {'type': 'string', 'description': 'Proyecto padre (opcional; sin él va en la raíz).'},
+        'description': _whyProp,
+      },
+      'required': ['name'],
+    },
+  },
+  {
+    'name': 'project_move',
+    'description':
+        'Mueve un proyecto (con todo lo que tiene adentro) a otro proyecto, o a la raíz si `parent` va vacío o falta. '
+        'Rechaza los ciclos (un proyecto adentro de sí mismo o de un descendiente).',
+    'inputSchema': {
+      'type': 'object',
+      'properties': {
+        'project': {'type': 'string', 'description': 'Proyecto a mover: ruta "Padre/Hijo", nombre único o id.'},
+        'parent': {'type': 'string', 'description': 'Destino (ruta, nombre o id). Vacío = raíz.'},
+        'description': _whyProp,
+      },
+      'required': ['project'],
+    },
+  },
+  {
+    'name': 'session_move',
+    'description':
+        'Mueve una sesión (por id, de projects_get) a un proyecto o subproyecto, o la deja suelta si `project` va '
+        'vacío o falta.',
+    'inputSchema': {
+      'type': 'object',
+      'properties': {
+        'session': {'type': 'string', 'description': 'Id de la sesión.'},
+        'project': {'type': 'string', 'description': 'Destino (ruta, nombre o id). Vacío = suelta.'},
+        'description': _whyProp,
+      },
+      'required': ['session'],
+    },
   },
   {
     'name': 'tabs_set',
@@ -652,6 +735,10 @@ Future<Map<String, Object>> _call(String name, Map args, Uri from) async {
       'tabs_get' => jsonEncode(tabStore.tabs),
       'tabs_set' => await _setTabs(args['tabs']),
       'session_new' => _sessionNew(args, from),
+      'projects_get' => jsonEncode(projectsTree()),
+      'project_new' => _projectNew(args),
+      'project_move' => _projectMove(args),
+      'session_move' => _sessionMove(args),
       _ => throw 'Tool desconocida: $name',
     };
   } on PlatformException catch (e) {
@@ -775,16 +862,80 @@ String _sessionNew(Map args, Uri from) {
   if (!cwd.startsWith('/')) throw '`cwd` tiene que ser una ruta absoluta: $cwd';
   final name = '${args['project'] ?? ''}'.trim();
   final id = uuid4();
-  if (name.isNotEmpty) {
-    final p = projects.byName(name);
-    final pid = p == null ? projects.create(name, const []) : p['id'] as String;
-    projects.add(pid, id);
-  }
+  if (name.isNotEmpty) projects.add(projects.ensurePath(name), id);
   bridge
     ..open(id, cwd)
     ..send(id, cwd, message);
   Future<void>.delayed(const Duration(seconds: 2), bridge.refreshSessions);
   return 'Sesión creada${name.isEmpty ? '' : ' en el proyecto "$name"'} ($cwd, id $id). Ya está trabajando en el mensaje.';
+}
+
+/// El árbol de proyectos y sesiones tal como se ve en la lista (para `projects_get`).
+Map<String, Object> projectsTree() {
+  Map<String, Object> sess(String id) {
+    final s = bridge.sessions.where((s) => s['id'] == id).firstOrNull;
+    return {'id': id, 'title': s?['title'] ?? '(sin título)', 'cwd': s?['cwd'] ?? ''};
+  }
+
+  Map<String, Object> node(Map<String, dynamic> p) => {
+    'id': p['id'] as String,
+    'name': p['name'] as String,
+    'path': projects.pathOf(p),
+    'sessions': [
+      for (final id in projects.idsOf(p))
+        if (bridge.sessions.any((s) => s['id'] == id)) sess(id),
+    ],
+    'projects': [for (final c in projects.children(p['id'] as String)) node(c)],
+  };
+
+  final grouped = {for (final p in projects.list) ...projects.idsOf(p)};
+  return {
+    'projects': [for (final p in projects.children(null)) node(p)],
+    'loose': [
+      for (final s in bridge.sessions)
+        if (!grouped.contains(s['id'])) sess(s['id'] as String),
+    ],
+  };
+}
+
+Map<String, dynamic> _needProject(Object? ref, String what) =>
+    projects.resolve('${ref ?? ''}') ?? (throw 'No encuentro el proyecto $what "${ref ?? ''}". Mirá projects_get.');
+
+/// `project_new`: proyecto vacío, en la raíz o adentro de `parent`.
+String _projectNew(Map args) {
+  final name = SessionProjects.clean('${args['name'] ?? ''}');
+  if (name.isEmpty) throw 'Falta `name`.';
+  final parentRef = '${args['parent'] ?? ''}'.trim();
+  final parent = parentRef.isEmpty ? null : _needProject(parentRef, 'padre')['id'] as String;
+  final dup = projects.children(parent).where((c) => '${c['name']}'.toLowerCase() == name.toLowerCase()).firstOrNull;
+  if (dup != null) return 'Ya existía: "${projects.pathOf(dup)}" (id ${dup['id']}).';
+  final id = projects.create(name, const [], parent: parent);
+  return 'Proyecto creado: "${projects.pathOf(projects.byId(id)!)}" (id $id).';
+}
+
+/// `project_move`: un proyecto, con su contenido, adentro de otro (o a la raíz).
+String _projectMove(Map args) {
+  final p = _needProject(args['project'], '');
+  final parentRef = '${args['parent'] ?? ''}'.trim();
+  final dest = parentRef.isEmpty ? null : _needProject(parentRef, 'destino');
+  if (!projects.moveProject(p['id'] as String, dest?['id'] as String?)) {
+    throw 'No se puede mover "${projects.pathOf(p)}" adentro de "${dest == null ? '' : projects.pathOf(dest)}": quedaría dentro de sí mismo.';
+  }
+  return 'Movido: "${projects.pathOf(p)}".';
+}
+
+/// `session_move`: una sesión a un proyecto (o suelta).
+String _sessionMove(Map args) {
+  final id = '${args['session'] ?? ''}'.trim();
+  if (!bridge.sessions.any((s) => s['id'] == id)) throw 'No existe la sesión "$id". Mirá projects_get.';
+  final ref = '${args['project'] ?? ''}'.trim();
+  if (ref.isEmpty) {
+    projects.remove(id);
+    return 'Sesión suelta (sin proyecto).';
+  }
+  final p = _needProject(ref, '');
+  projects.add(p['id'] as String, id);
+  return 'Sesión movida a "${projects.pathOf(p)}".';
 }
 
 /// ExitPlanMode: muestra el plan y pide aprobarlo (antes pasaba solo). Sin pantalla se deniega para no ejecutar a ciegas.

@@ -263,6 +263,10 @@ const _toolTitles = {
   'tabs_get': 'Ver pestañas',
   'tabs_set': 'Cambiar pestañas',
   'session_new': 'Crear sesión nueva',
+  'projects_get': 'Ver proyectos',
+  'project_new': 'Crear proyecto',
+  'project_move': 'Mover proyecto',
+  'session_move': 'Mover sesión',
 };
 
 /// Título de una tool: el objetivo que mandó Claude en `description`; si no, el de [_toolTitles].
@@ -564,6 +568,99 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     ),
   );
 
+  static const _lupa = [
+    '..####..',
+    '.#....#.',
+    '#......#',
+    '#......#',
+    '.#....#.',
+    '..####..',
+    '.....###',
+    '......##',
+  ];
+
+  /// Comandos y skills: un buscador con su lupa y RECIENTES (las últimas 15 tools de la sesión).
+  /// Elegir uno lo pone en el mensaje.
+  Future<void> _commands(BuildContext ctx, TextEditingController input, String id) {
+    final search = TextEditingController();
+    var query = '', recents = false;
+    void put(String text) {
+      input.text = text;
+      input.selection = TextSelection.collapsed(offset: text.length);
+    }
+
+    return showPixelDialog<void>(
+      ctx,
+      'Comandos y skills',
+      (c) => StatefulBuilder(
+        builder: (c, setLocal) {
+          final shown = filterCommands(bridge.commands, query);
+          final calls = recentToolCalls([for (final e in bridge.events[id] ?? const []) e]);
+          Widget item(String label, String text) => Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: PixelTile(
+              label: label,
+              onTap: () {
+                Navigator.pop(c);
+                put(text);
+              },
+            ),
+          );
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: search,
+                      style: Px.text,
+                      decoration: Px.input('buscar comando...'),
+                      textInputAction: TextInputAction.search,
+                      onChanged: (v) => setLocal(() {
+                        query = v;
+                        recents = false;
+                      }),
+                      onSubmitted: (v) => setLocal(() {
+                        query = v;
+                        recents = false;
+                      }),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  PixelTile(
+                    label: '',
+                    leading: const PixelGlyph(_lupa),
+                    onTap: () => setLocal(() {
+                      query = search.text;
+                      recents = false;
+                    }),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              PixelTile(
+                label: recents ? 'VER COMANDOS' : 'RECIENTES',
+                selected: recents,
+                onTap: () => setLocal(() => recents = !recents),
+              ),
+              if (recents) ...[
+                if (calls.isEmpty) _hint('Esta sesión todavía no llamó a ninguna tool'),
+                for (final (:name, :input) in calls)
+                  item('${bareTool(name)} · ${_title(name, input).$1}\n${_target(input)}'.trimRight(), bareTool(name)),
+              ] else ...[
+                if (bridge.commands.isEmpty) _hint('Todavía no hay lista: mandá un mensaje y volvé a abrir'),
+                if (bridge.commands.isNotEmpty && shown.isEmpty) _hint('Ningún comando coincide'),
+                for (final cmd in shown) item('/$cmd', '/$cmd '),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget _usageRow(String name, Map<String, dynamic>? info) {
     final pct = info == null ? null : usagePct(info);
     final reset = info == null ? null : usageReset(info, DateTime.now());
@@ -643,20 +740,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
               spacing: 8,
               runSpacing: 4,
               children: [
-                PixelTile(
-                  label: '/ COMANDOS',
-                  onTap: () => showPixelMenu(ctx, 'Comandos y skills', [
-                    if (bridge.commands.isEmpty) ('Todavía no hay lista: mandá un mensaje y vuelve a abrir', () {}),
-                    for (final c in bridge.commands)
-                      (
-                        '/$c',
-                        () {
-                          input.text = '/$c ';
-                          input.selection = TextSelection.collapsed(offset: input.text.length);
-                        },
-                      ),
-                  ]),
-                ),
+                PixelTile(label: '/ COMANDOS', onTap: () => _commands(ctx, input, id)),
                 PixelTile(
                   label: 'ADJUNTAR',
                   onTap: () async {
@@ -706,10 +790,23 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
   }
 
   /// Pide el nombre y crea un proyecto con esas sesiones.
-  Future<void> _newProject(List<String> ids) async {
-    final name = (await askText(context, 'Nombre del proyecto', initial: 'Proyecto'))?.trim();
+  Future<void> _newProject(List<String> ids, {String? parent}) async {
+    final name = (await askText(context, parent == null ? 'Nombre del proyecto' : 'Nombre del subproyecto', initial: 'Proyecto'))
+        ?.trim();
     if (name == null || name.isEmpty) return;
-    projects.create(name, ids);
+    projects.create(name, ids, parent: parent);
+  }
+
+  /// Menú para elegir adentro de qué proyecto va [id] (la raíz incluida). Salta [id] y lo que tiene adentro.
+  void _moveProjectMenu(Map<String, dynamic> p) {
+    final id = p['id'] as String;
+    showPixelMenu(context, 'Mover "${p['name']}" a…', [
+      if (projects.parentOf(p) != null) ('Raíz (sin proyecto padre)', () => projects.moveProject(id, null)),
+      for (final q in projects.list)
+        if (!projects.isUnder(q['id'] as String, id) && projects.parentOf(p) != q['id'])
+          ('Adentro de "${projects.pathOf(q)}"', () => projects.moveProject(id, q['id'] as String)),
+      ('Cancelar', () {}),
+    ]);
   }
 
   /// Soltar [dragged] sobre la sesión [target]: si está en un proyecto se suma a él, si no se arma uno.
@@ -728,7 +825,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     showPixelMenu(context, 'Sesión', [
       if (inProject != null) ('Sacar de "${inProject['name']}"', () => projects.remove(id)),
       for (final p in projects.list)
-        if (p != inProject) ('Mover a "${p['name']}"', () => projects.add(p['id'] as String, id)),
+        if (p != inProject) ('Mover a "${projects.pathOf(p)}"', () => projects.add(p['id'] as String, id)),
       ('Nuevo proyecto con esta sesión', () => _newProject([id])),
       ('Terminar proceso', () => bridge.close(id)),
       (
@@ -751,6 +848,8 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     final id = p['id'] as String;
     showPixelMenu(context, 'Proyecto "${p['name']}"', [
       ('Nueva sesión adentro', () => _newSession(project: id)),
+      ('Nuevo subproyecto adentro', () => _newProject(const [], parent: id)),
+      ('Mover a otro proyecto', () => _moveProjectMenu(p)),
       (
         'Renombrar',
         () async {
@@ -760,7 +859,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
       ),
       (
         'Borrar proyecto',
-        () => showPixelMenu(context, '¿Borrar "${p['name']}"? Las sesiones no se borran, quedan sueltas', [
+        () => showPixelMenu(context, '¿Borrar "${p['name']}"? Las sesiones no se borran, quedan sueltas; los subproyectos suben un nivel', [
           ('Cancelar', () {}),
           ('Sí, borrar proyecto', () => projects.delete(id)),
         ]),
@@ -798,7 +897,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     child: child,
   );
 
-  Widget _projectHeader(Map<String, dynamic> p, int i, int count) {
+  Widget _projectHeader(Map<String, dynamic> p, int i, int count, int depth) {
     final id = p['id'] as String;
     final open = p['open'] == true;
     return DragTarget<String>(
@@ -806,7 +905,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
       onAcceptWithDetails: (d) => projects.add(id, d.data),
       builder: (_, over, _) => _skewed(
         Padding(
-          padding: const EdgeInsets.only(top: 4),
+          padding: EdgeInsets.only(top: 4, left: Px.unit * 4 * depth),
           child: PixelTile(
             leading: const PixelGlyph(_folder, size: Px.icon * 0.75),
             label: '${p['name']} ($count) ${open ? 'v' : '>'}',
@@ -831,7 +930,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
   /// Fila de una sesión: mantener apretado y mover = arrastrar. Sobre el medio de otra sesión arma
   /// proyecto (o se suma al suyo); sobre su borde de arriba/abajo la acomoda antes/después sin agrupar.
   /// El menú es el botón `...` de la derecha (o el botón de menú del mando).
-  Widget _sessionRow(Map<String, dynamic> s, int i, {bool indent = false}) {
+  Widget _sessionRow(Map<String, dynamic> s, int i, {int depth = 0}) {
     final id = s['id'] as String;
     final tile = PixelTile(
       maxLines: 2,
@@ -841,7 +940,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     );
     return Padding(
       key: ValueKey(id), // que la fila no se recree si cambia de lugar (perdería el arrastre)
-      padding: EdgeInsets.only(top: 4, left: indent ? Px.unit * 4 : 0),
+      padding: EdgeInsets.only(top: 4, left: Px.unit * 4 * depth),
       child: LayoutBuilder(
         builder: (context, box) => DragTarget<String>(
           onWillAcceptWithDetails: (d) => d.data != id,
@@ -931,6 +1030,20 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     );
   }
 
+  /// Un proyecto con sus sesiones y, recursivo, sus subproyectos (sangrados según la profundidad).
+  /// [next] da el índice de cada fila (el vaivén alterna según él).
+  List<Widget> _projectTree(Map<String, dynamic> p, Map<String, Map<String, dynamic>> byId, int depth, int Function() next) {
+    final count = projects.idsOf(p).where(byId.containsKey).length;
+    return [
+      _projectHeader(p, next(), count, depth - 1),
+      if (p['open'] == true) ...[
+        for (final id in projects.idsOf(p))
+          if (byId[id] != null) _sessionRow(byId[id]!, next(), depth: depth),
+        for (final c in projects.children(p['id'] as String)) ..._projectTree(c, byId, depth + 1, next),
+      ],
+    ];
+  }
+
   Widget _sessions() {
     final byId = {for (final s in bridge.sessions) s['id'] as String: s};
     final loose = _loose();
@@ -956,12 +1069,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                 child: PixelTile(selected: over.isNotEmpty, label: 'Soltar acá: sacar del proyecto'),
               ),
             ),
-          for (final p in projects.list) ...[
-            _projectHeader(p, i++, projects.idsOf(p).where(byId.containsKey).length),
-            if (p['open'] == true)
-              for (final id in projects.idsOf(p))
-                if (byId[id] != null) _sessionRow(byId[id]!, i++, indent: true),
-          ],
+          for (final p in projects.children(null)) ..._projectTree(p, byId, 1, () => i++),
           for (final s in loose) _sessionRow(s, i++),
           const SizedBox(height: 8),
           if (bridge.status != null) Text(bridge.status!, style: Px.text.copyWith(color: Px.accent)),
