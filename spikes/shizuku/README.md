@@ -1,0 +1,62 @@
+# Spike: recrear Shizuku dentro del launcher
+
+## Para qué usamos Shizuku hoy
+`MainActivity.kt` (`shell()`, métodos `shizuku*`) corre `sh -c <cmd>` como usuario **shell (uid 2000)** y devuelve
+`{code, out, err}`. Lo usan: la tool MCP `android_shell` (settings, pm, cmd, dumpsys, am…), `install_apk`
+(`pm install -r`), y PERMISO SHIZUKU en TERMINAL (apaga el límite de procesos fantasma:
+`settings put global settings_enable_monitor_phantom_procs false` y `device_config put activity_manager
+max_phantom_processes 2147483647`). `newProcess` es privado desde la API 13 (reflexión; ver `ponytail`).
+Eso es todo: **un shell con uid 2000**. No usamos nada más de la API de Shizuku.
+
+## Cómo funciona Shizuku (resumen verificado contra la fuente)
+1. Un proceso Java, `shizuku_server`, corre con privilegios de **shell (vía ADB)** o **root**. Se arranca con
+   `app_process` y la clase `rikka.shizuku.server.ShizukuService` (el *starter* es un binario nativo que hace
+   `execvp /system/bin/app_process` con `CLASSPATH` apuntando al APK de Shizuku).
+2. Para llegar a ese uid sin PC: Android 11+ permite **depuración inalámbrica** con un código de
+   emparejamiento. La app de Shizuku hace de **cliente ADB de sí mismo** (se conecta a `adbd` en el propio
+   teléfono por TLS) y por ese canal ejecuta el starter.
+3. El server le entrega su *binder* a cada app cliente por un ContentProvider (`<paquete>.shizuku`,
+   `ShizukuProvider`, el que está en nuestro `AndroidManifest.xml`) con
+   `ActivityManager.getContentProviderExternal`.
+4. La app cliente pide permiso (diálogo de Shizuku) y desde ahí hace llamadas binder con los privilegios del
+   server (`newProcess`, o un `UserService` propio).
+5. **No sobrevive al reinicio** del teléfono (sin root): hay que volver a arrancarlo. Mientras corre, no
+   necesita Wi-Fi, pero arrancarlo por la vía inalámbrica sí.
+
+Fuentes: [RikkaApps/Shizuku](https://github.com/RikkaApps/Shizuku), [manual de uso](https://shizuku.rikka.app/guide/setup/).
+Detalles de nombres de clases salen de resúmenes automáticos: confirmar leyendo el repo antes de copiar nada.
+
+## Qué significa "sin Shizuku"
+No se puede evitar el escalón: **solo `adbd` (o root) da uid 2000**. Lo que sí se puede es que el *launcher*
+sea el cliente ADB de sí mismo y no dependa de la app de Shizuku. Tres caminos:
+
+| | Idea | Pros | Contras |
+|---|---|---|---|
+| **A. ADB propio** | El launcher se empareja con la depuración inalámbrica local y abre `shell:` por ADB (TLS) cuando lo necesita. Librerías: [libadb-android](https://github.com/MuntashirAkon/libadb-android) (soporta emparejado con código, Conscrypt) y [dadb](https://github.com/mobile-dev-inc/dadb) (cliente puro Kotlin/Java, sin emparejado propio). | Sin instalar otra app, sin binder, cambio chico (reemplaza `shell()`). | Cada comando = sesión ADB; depende de que la depuración inalámbrica esté prendida y de mDNS para hallar el puerto; en Android 16 puede pedir re-emparejar tras reiniciar *(sin confirmar)*. |
+| **B. Server propio estilo Shizuku** | A + dejar un proceso `app_process` de larga vida (uid 2000) con un binder/socket al que el launcher se conecta. | Pide ADB una vez por arranque, después es instantáneo y sin Wi-Fi; permite una API fina (no solo `sh -c`). | Es reescribir lo que hace Shizuku: más código nativo/Java a mantener. Mirar la licencia de Shizuku (Apache-2.0, *a verificar*) antes de reutilizar el starter. |
+| **C. Permisos puntuales** | Dar por ADB una sola vez los permisos que realmente hacen falta (`pm grant … WRITE_SECURE_SETTINGS`, `DUMP`, etc.) y llamar a las APIs directo. | Cero procesos extra, sobrevive a reinicios. | Cubre solo `settings put` y poco más; **no** `pm install` de terceros ni `device_config`. Complementa a A/B, no los reemplaza. |
+
+Descartado: root (no es el caso), Device Owner / Accessibility (no dan shell).
+
+## Hipótesis a probar (cada una es un spike)
+- **S1 — ¿Podemos hablar ADB con el propio `adbd`?** Mini app/Activity de prueba con libadb-android: emparejar con
+  código, conectar a `127.0.0.1:<puerto>`, correr `getprop ro.build.version.sdk`. Éxito: devuelve `36`. Medir
+  cuánto tarda conectar y si anda con Wi-Fi apagado / en modo avión.
+- **S2 — Descubrir el puerto sin mDNS manual.** `NsdManager` con `_adb-tls-connect._tcp` (y `_adb-tls-pairing._tcp`
+  para el emparejado). Éxito: el launcher halla el puerto solo.
+- **S3 — Sobrevive a reinicios?** Reiniciar, ver si el emparejado persiste y si la depuración inalámbrica vuelve
+  sola (hoy está prendida: `settings get global adb_wifi_enabled` = 1). Ver qué hace Android 16 *(hay reportes sin
+  confirmar de que pide re-emparejar)*.
+- **S4 — Estabilidad.** Dejar la conexión abierta horas / con pantalla apagada; contar caídas (la depuración
+  inalámbrica se apaga sola por inactividad en algunas versiones; Google anunció ADB Wi-Fi 2.0 para Android 17).
+- **S5 — Paridad.** Re-implementar `shell()` sobre A y correr: `android_shell`, `install_apk` (¿`pm install` por
+  ADB con un APK en `/sdcard`?) y la línea de procesos fantasma. Éxito: los tres iguales que con Shizuku.
+- **S6 — (si S4 falla) Server tipo B.** Arrancar un `app_process` mínimo desde ADB que abra un socket local con
+  token y devuelva `{code,out,err}`; medir latencia y si sobrevive al cierre de la sesión ADB.
+
+## Decisión provisoria
+Probar **A** (S1→S5). Si la estabilidad (S3/S4) es mala, ir a **B**. **C** como complemento barato.
+Mientras tanto, Shizuku se queda: es lo que funciona hoy.
+
+## Estado
+Solo investigación. Datos del equipo: Android 16 (SDK 36), RedMagic NX779J, depuración inalámbrica activa.
