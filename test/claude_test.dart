@@ -164,14 +164,31 @@ void main() {
       'type': 'assistant',
       'message': {
         'content': [
-          {'type': 'tool_use', 'id': 'x', 'name': 'TodoWrite', 'input': {'todos': t}},
+          {
+            'type': 'tool_use',
+            'id': 'x',
+            'name': 'TodoWrite',
+            'input': {'todos': t},
+          },
         ],
       },
     };
     final a = {'content': 'Uno', 'status': 'pending'};
     final b = {'content': 'Uno', 'status': 'completed'};
-    expect(latestTodos([todo([a]), {'type': 'result'}, todo([b])]), [b]);
-    expect(latestTodos([{'type': 'result'}]), isEmpty);
+    expect(
+      latestTodos([
+        todo([a]),
+        {'type': 'result'},
+        todo([b]),
+      ]),
+      [b],
+    );
+    expect(
+      latestTodos([
+        {'type': 'result'},
+      ]),
+      isEmpty,
+    );
   });
 
   test('uso: 5 horas, semanal y Fable salen del último rate_limit_info', () {
@@ -191,5 +208,48 @@ void main() {
     expect(usageReset({'resetsAt': 1000 + 90000}, now), 'en 1 d 1 h');
     expect(usageReset({'resetsAt': 999}, now), 'ya se reinició');
     expect(usageReset({}, now), isNull);
+  });
+
+  group('grill-me', () {
+    const msg =
+        'Antes de seguir, unas preguntas:\n\n'
+        '1. **¿Quién usa esto?**\n   Recomiendo: solo vos.\n'
+        '2) ¿Con internet o sin?\n\n'
+        'Contame y seguimos.';
+
+    test('saca las preguntas numeradas, con sus líneas de apoyo, sin la prosa', () {
+      expect(grillQuestions(msg), ['**¿Quién usa esto?**\nRecomiendo: solo vos.', '¿Con internet o sin?']);
+      expect(grillQuestions('nada numerado'), isEmpty);
+    });
+
+    test('el mensaje de respuestas lleva cada pregunta con su respuesta', () {
+      final r = grillReply(grillQuestions(msg), ['solo yo', ' ']);
+      expect(r, contains('1. **¿Quién usa esto?**\n→ solo yo'));
+      expect(r, contains('2. ¿Con internet o sin?\n→ (sin respuesta)'));
+    });
+
+    Map ev(String type, Object content) => {
+      'type': type,
+      'message': {'role': type, 'content': content},
+    };
+
+    test('enmarca la lista solo si se invocó grill-me y no se respondió todavía', () {
+      final ask = ev('assistant', [
+        {'type': 'text', 'text': msg},
+      ]);
+      final skill = ev('assistant', [
+        {
+          'type': 'tool_use',
+          'id': 's',
+          'name': 'Skill',
+          'input': {'skill': 'grill-me'},
+        },
+      ]);
+      bool framed(List<Map> e) => chatLines(e, cwd).any((l) => l.$1 == Msg.grill);
+      expect(framed([ev('user', 'armame una feature'), ask]), isFalse); // sin grill-me es un mensaje común
+      expect(framed([ev('user', '/grill-me'), ask]), isTrue);
+      expect(framed([ev('user', 'dale'), skill, ask]), isTrue);
+      expect(framed([ev('user', '/grill-me'), ask, ev('user', 'respuestas')]), isFalse);
+    });
   });
 }

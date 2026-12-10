@@ -29,7 +29,7 @@ Future<void> nextTerminalView(int tab) {
 
 const _claudeApp = 'com.anthropic.claude';
 
-enum Msg { user, claude, tool, status, file }
+enum Msg { user, claude, tool, status, file, grill }
 
 /// Una línea del chat: tipo, texto y el detalle que se abre al tocarla (tools y avisos).
 typedef Line = (Msg, String, String?);
@@ -41,6 +41,40 @@ String? _writtenFile(Map b, Map? r) {
   final p = input is Map ? input['file_path'] : null;
   return p is String && p.isNotEmpty ? p : null;
 }
+
+/// ¿El texto nombra la skill grill-me (con guion, espacio o sin nada)?
+bool isGrillMe(String t) => RegExp(r'grill[- ]?me', caseSensitive: false).hasMatch(t);
+
+/// Preguntas numeradas (`1.` o `1)`) de un mensaje de Claude. Las líneas que siguen a una pregunta
+/// (sangradas, o pegadas a ella) son parte de ella; una línea sin sangría después de un renglón
+/// vacío es prosa y la cierra.
+List<String> grillQuestions(String md) {
+  final out = <StringBuffer>[];
+  var open = false;
+  var gap = false;
+  for (final l in md.split('\n')) {
+    final m = RegExp(r'^\s{0,3}(?:\d+[.)])\s+(.*)').firstMatch(l);
+    if (m != null) {
+      out.add(StringBuffer(m[1]!.trim()));
+      open = true;
+      gap = false;
+    } else if (l.trim().isEmpty) {
+      gap = true;
+    } else if (open && !(gap && !l.startsWith(' '))) {
+      out.last.write('\n${l.trim()}');
+    } else {
+      open = false;
+    }
+  }
+  return [for (final q in out) q.toString().trim()];
+}
+
+/// El mensaje que se manda con las respuestas del grill-me: cada pregunta con su respuesta.
+String grillReply(List<String> questions, List<String> answers) => [
+  'Respuestas del grill-me:',
+  for (final (i, q) in questions.indexed)
+    '\n${i + 1}. ${q.split('\n').first}\n→ ${answers[i].trim().isEmpty ? '(sin respuesta)' : answers[i].trim()}',
+].join('\n');
 
 /// Qué mostrar de los eventos de stream-json de una sesión. Cada tool es una línea con su resultado
 /// adentro: `~` corriendo, `>` bien, `!` error. Pensamientos, system y rate limits no se muestran.
@@ -59,8 +93,26 @@ List<Line> chatLines(List<Map> events, String cwd) {
           _plain(t),
         )
       : (who, t, null);
+  // grill-me: se invocó la skill (o el usuario la escribió) y Claude arma una lista de preguntas
+  // que todavía no se respondió (no hay mensaje mío después) → recuadro que abre el modal
+  var armedAt = events.length; // primer evento que invoca grill-me
+  var lastUser = -1; // último mensaje de texto del usuario
+  for (final (i, ev) in events.indexed) {
+    final blocks = blocksOf(ev);
+    final c = (ev['message'] as Map?)?['content'];
+    final skill = [
+      for (final b in blocks)
+        if (b['name'] == 'Skill') '${(b['input'] as Map?)?['skill']}',
+    ];
+    final mentions =
+        (c is String && isGrillMe(c)) ||
+        skill.any(isGrillMe) ||
+        blocks.any((b) => b['type'] == 'text' && isGrillMe('${b['text']}'));
+    if (mentions && i < armedAt) armedAt = i;
+    if (ev['type'] == 'user' && !blocks.any((b) => b['type'] == 'tool_result')) lastUser = i;
+  }
   return [
-    for (final ev in events)
+    for (final (i, ev) in events.indexed)
       ...switch (ev['type']) {
         'user' || 'assistant' => () {
           final who = ev['type'] == 'user' ? Msg.user : Msg.claude;
@@ -69,7 +121,10 @@ List<Line> chatLines(List<Map> events, String cwd) {
           return [
             for (final b in blocksOf(ev))
               if (b['type'] == 'text')
-                say(who, '${b['text']}')
+                if (who == Msg.claude && i >= armedAt && i > lastUser && grillQuestions('${b['text']}').length >= 2)
+                  (Msg.grill, '${b['text']}', null)
+                else
+                  say(who, '${b['text']}')
               else if (b['type'] == 'tool_use') ...[
                 _tool(b, results['${b['id']}'], rel),
                 if (_writtenFile(b, results['${b['id']}']) case final f?) (Msg.file, f, '${b['id']}'),
@@ -934,6 +989,107 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     ],
   );
 
+  /// Mensaje de grill-me enmarcado (borde de acento): tocar o confirmar abre [_grill].
+  Widget _grillFrame(String id, String cwd, String t) {
+    final n = grillQuestions(t).length;
+    return FocusableActionDetector(
+      actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => _grill(id, cwd, t))},
+      child: Builder(
+        builder: (ctx) {
+          final focused = Focus.of(ctx).hasFocus;
+          return GestureDetector(
+            onTap: () => _grill(id, cwd, t),
+            child: Container(
+              padding: const EdgeInsets.all(8),
+              decoration: Px.box(active: focused, edge: Px.accent),
+              child: IconTheme(
+                data: IconThemeData(color: focused ? Px.bg : Px.fg),
+                child: DefaultTextStyle.merge(
+                  style: TextStyle(color: focused ? Px.bg : Px.fg),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _markdown(t),
+                      const SizedBox(height: 4),
+                      Text(
+                        '> RESPONDER GRILL-ME ($n preguntas)',
+                        style: Px.text.copyWith(color: focused ? Px.bg : Px.accent),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Modal del grill-me: una pregunta por vez con su input; al responder la última manda todo
+  /// como un mensaje más de la sesión.
+  Future<void> _grill(String id, String cwd, String msg) async {
+    if (bridge.busy.contains(id)) return; // un turno a la vez
+    final qs = grillQuestions(msg);
+    final inputs = [for (final _ in qs) TextEditingController()];
+    var at = 0;
+    final answers = await showPixelDialog<List<String>>(context, 'GRILL-ME', (ctx) {
+      return StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final last = at == qs.length - 1;
+          void next() {
+            if (last) return Navigator.pop(ctx, [for (final c in inputs) c.text]);
+            setLocal(() => at++);
+          }
+
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('PREGUNTA ${at + 1}/${qs.length}', style: Px.text.copyWith(color: Px.dimText)),
+              const SizedBox(height: 4),
+              Text.rich(
+                TextSpan(
+                  children: [
+                    for (final (i, l) in qs[at].split('\n').indexed) ...[
+                      if (i > 0) const TextSpan(text: '\n'),
+                      mdLine(l),
+                    ],
+                  ],
+                ),
+                style: Px.text,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: ValueKey(at), // un input por pregunta: conserva lo escrito al ir y volver
+                controller: inputs[at],
+                autofocus: true,
+                style: Px.text,
+                decoration: Px.input('tu respuesta...'),
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.done,
+                minLines: 2,
+                maxLines: 6,
+                onSubmitted: (_) => next(),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  if (at > 0) PixelTile(label: 'ATRÁS', onTap: () => setLocal(() => at--)),
+                  PixelTile(label: last ? 'ENVIAR' : 'SIGUIENTE', onTap: next),
+                  PixelTile(label: 'CANCELAR', onTap: () => Navigator.pop(ctx)),
+                ],
+              ),
+            ],
+          );
+        },
+      );
+    });
+    if (answers != null) bridge.send(id, cwd, grillReply(qs, answers));
+  }
+
   /// Comando y salida completos de una tool (o el texto de un aviso).
   void _detail(String title, String text) => showPixelDialog(
     context,
@@ -999,6 +1155,8 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
               // mis mensajes: pegados a la derecha, con fondo celeste (enfocables para bajar con el D-pad)
               // archivo generado: tocar abre con la última app de su tipo; mantener (o menú) = elegir otra
               (Msg.file, final t, final id) => FileCard(path: t, id: id ?? t),
+              // grill-me: el mensaje de Claude enmarcado; tocarlo abre el modal con las preguntas
+              (Msg.grill, final t, _) => _grillFrame(id, cwd, t),
               (Msg.user, final t, _) => Align(
                 alignment: Alignment.centerRight,
                 child: LayoutBuilder(
