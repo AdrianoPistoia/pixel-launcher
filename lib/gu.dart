@@ -7,6 +7,7 @@ import 'package:installed_apps/app_info.dart';
 import 'apps.dart';
 import 'pad.dart';
 import 'pages.dart';
+import 'ring_dial.dart';
 import 'tabs.dart';
 import 'ui.dart';
 import 'utilities.dart';
@@ -80,7 +81,8 @@ class _RingPageState extends State<RingPage> {
   static const channels = 8;
 
   int sel = 0; // sin módulo: así gira siempre por el camino corto
-  double drag = 0;
+  double? live; // posición mientras el dedo la arrastra (en canales, con fracción)
+  RingDial? dial;
 
   List<AppInfo> get apps {
     final chosen = tabStore.tabs[widget.tab]['apps'] as List?;
@@ -121,7 +123,7 @@ class _RingPageState extends State<RingPage> {
           child: PixelTile(autofocus: true, label: '+ CANALES', onTap: pick),
         );
       }
-      final n = apps.length, i = sel % n, app = apps[i];
+      final n = apps.length, i = (live?.round() ?? sel) % n, app = apps[i];
       return Focus(
         autofocus: true,
         onKeyEvent: (node, e) {
@@ -159,24 +161,47 @@ class _RingPageState extends State<RingPage> {
     },
   );
 
-  /// El anillo animado. El swipe sobre él lo gira; para cambiar de pestaña queda la barra (o L1/R1).
-  Widget _spinner(List<AppInfo> apps) => GestureDetector(
-    onHorizontalDragUpdate: (d) {
-      drag += d.delta.dx;
-      if (drag.abs() > 40) {
-        spin(-drag.sign.toInt());
-        drag = 0;
-      }
+  /// El anillo animado. Se gira dibujando un círculo con el dedo alrededor del anillo (vueltas
+  /// ilimitadas, sigue al dedo en tiempo real y al soltar asienta en un canal); un swipe recto
+  /// en la parte de abajo también gira, en el mismo sentido que antes. Para cambiar de pestaña
+  /// queda la barra (o L1/R1).
+  Widget _spinner(List<AppInfo> apps) => LayoutBuilder(
+    builder: (context, box) {
+      final n = apps.length;
+      final center = (x: box.maxWidth / 2, y: box.maxHeight * 0.46);
+      return GestureDetector(
+        onPanStart: (d) {
+          dial = RingDial(center: center, channels: n)..start(d.localPosition.dx, d.localPosition.dy, d.sourceTimeStamp);
+        },
+        onPanUpdate: (d) {
+          final dl = dial;
+          if (dl == null) return;
+          final p = dl.update(d.localPosition.dx, d.localPosition.dy, d.sourceTimeStamp);
+          setState(() => live = sel + p);
+        },
+        onPanEnd: (_) {
+          final dl = dial;
+          if (dl == null) return;
+          setState(() {
+            sel = dl.settle(sel.toDouble());
+            live = null;
+          });
+          dial = null;
+        },
+        onPanCancel: () => setState(() {
+          sel = (live ?? sel.toDouble()).round();
+          live = null;
+          dial = null;
+        }),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: live ?? sel.toDouble()),
+          // siguiendo al dedo no se anima (tiempo real); al soltar, los mismos 320 ms de siempre
+          duration: live != null || MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+          builder: (context, pos, _) => _ring(box.biggest, apps, pos),
+        ),
+      );
     },
-    onHorizontalDragEnd: (_) => drag = 0,
-    child: LayoutBuilder(
-      builder: (context, box) => TweenAnimationBuilder<double>(
-        tween: Tween(end: sel.toDouble()),
-        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 320),
-        curve: Curves.easeOutCubic,
-        builder: (context, pos, _) => _ring(box.biggest, apps, pos),
-      ),
-    ),
   );
 
   Widget _ring(Size size, List<AppInfo> apps, double pos) {
@@ -201,7 +226,7 @@ class _RingPageState extends State<RingPage> {
         Align(
           alignment: const Alignment(0, -0.15),
           child: Text(
-            '${(sel % n + 1).toString().padLeft(2, '0')} / ${n.toString().padLeft(2, '0')}',
+            '${((live?.round() ?? sel) % n + 1).toString().padLeft(2, '0')} / ${n.toString().padLeft(2, '0')}',
             style: Px.big.copyWith(color: Px.dim),
           ),
         ),
