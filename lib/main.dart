@@ -91,6 +91,8 @@ class _ShellState extends State<Shell> {
     return true;
   }
 
+  bool get _onRing => current < tabStore.tabs.length && tabStore.tabs[current]['kind'] == 'anillo';
+
   void go(int i) {
     webFocus.value = null;
     pager.jumpToPage(i.clamp(0, count - 1));
@@ -135,7 +137,8 @@ class _ShellState extends State<Shell> {
     final pages = Expanded(
       child: PageView(
         controller: pager,
-        physics: webFocus.value != null ? const NeverScrollableScrollPhysics() : null,
+        // en el anillo el swipe es del gesto circular: se cambia de pestaña con la barra o L1/R1
+        physics: webFocus.value != null || _onRing ? const NeverScrollableScrollPhysics() : null,
         onPageChanged: (i) {
           setState(() => current = i);
           // que la pestaña actual quede a la vista en la barra
