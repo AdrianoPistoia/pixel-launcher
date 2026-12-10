@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'apps.dart';
 import 'pad.dart';
+import 'projects.dart';
 import 'tabs.dart';
 import 'ui.dart';
 
@@ -100,11 +101,7 @@ class Attachment {
 Future<List<Attachment>> pickAttachments() async {
   final all = [
     for (final p in await native.invokeMethod<List>('pickFiles') ?? [])
-      Attachment(
-        (p as Map)['path'] as String,
-        p['name'] as String,
-        (p['size'] as num).toInt(),
-      ),
+      Attachment((p as Map)['path'] as String, p['name'] as String, (p['size'] as num).toInt()),
   ];
   for (final a in all.where((a) => a.size > Attachment.maxBytes)) {
     File(a.path).delete().ignore();
@@ -123,7 +120,9 @@ Map<String, dynamic>? usageOf(Map<String, Map<String, dynamic>> usage, String wh
 /// `unifiedWindows.<ventana>.utilization` (fracción 0–1); el nivel de arriba solo trae `status` y `resetsAt`.
 Map<String, Map<String, dynamic>> usageWindows(Map info) {
   final out = <String, Map<String, dynamic>>{};
-  if (info['rateLimitType'] != null) out['${info['rateLimitType']}'] = Map<String, dynamic>.from(info)..remove('unifiedWindows');
+  if (info['rateLimitType'] != null) {
+    out['${info['rateLimitType']}'] = Map<String, dynamic>.from(info)..remove('unifiedWindows');
+  }
   final w = info['unifiedWindows'];
   if (w is Map) {
     for (final e in w.entries) {
@@ -174,7 +173,9 @@ class Bridge extends ChangeNotifier {
   final events = <String, List<Map<String, dynamic>>>{}; // id → eventos de stream-json
   final busy = <String>{}; // sesiones con un turno en curso
   final live = <String, String>{}; // texto de la respuesta que Claude está escribiendo ahora (stream), por sesión
-  final usage = <String, Map<String, dynamic>>{}; // última ventana de uso por nombre (five_hour, seven_day…), ver usageWindows
+  final usage =
+      <String, Map<String, dynamic>>{}; // última ventana de uso por nombre (five_hour, seven_day…), ver usageWindows
+  List<String> commands = const []; // comandos y skills del último `system/init` (el selector "/" del mensaje)
   final approvedTurn = <String>{}; // sesiones con lo de bajo riesgo aprobado hasta el próximo mensaje
   final _open = <String, String>{}; // suscripciones id → cwd; se renuevan al reconectar
   String? status; // último aviso o error, para mostrar en la pestaña
@@ -286,7 +287,10 @@ class Bridge extends ChangeNotifier {
           usageWindows(ev['rate_limit_info'] as Map).forEach((k, v) => usage[k] = v..['seen'] = now);
         }
         if (ev['type'] == 'result') busy.remove(id);
-        if (ev['type'] == 'system' && ev['subtype'] == 'init') busy.add(id);
+        if (ev['type'] == 'system' && ev['subtype'] == 'init') {
+          busy.add(id);
+          commands = commandsFrom(ev); // para el selector "/" del mensaje
+        }
       case 'exit':
         busy.remove(id);
         live.remove(id);
@@ -426,7 +430,7 @@ String bareTool(String tool) => tool.startsWith('mcp__launcher__') ? tool.substr
 
 const _free = {
   'Read', 'Glob', 'Grep', 'LS', 'WebFetch', 'WebSearch', 'TodoWrite', 'Task', 'NotebookRead', //
-  'BashOutput', 'ExitPlanMode', 'apps', 'launch_app', 'tabs_get',
+  'BashOutput', 'apps', 'launch_app', 'tabs_get', // ExitPlanMode no: el plan se muestra y se aprueba (_approve)
 };
 final _shellRead = RegExp(r'^\s*(settings\s+(get|list)|dumpsys|pm\s+(list|path)|getprop|cmd\s+package\s+list)\b');
 final _chained = RegExp(r'[;&|>`\n]|\$\(');
@@ -446,10 +450,10 @@ bool inside(String path, String cwd) {
 }
 
 /// Lectura libre; escribir en la carpeta y Bash sin peligro, una vez por turno; el resto, cada vez.
-Ask decide(String tool, Map input, String cwd, {required bool turnApproved}) {
+Ask decide(String tool, Map input, String cwd, {required bool turnApproved, Set<String> always = const {}}) {
   final t = bareTool(tool);
   final low = turnApproved ? Ask.allow : Ask.askTurn;
-  if (_free.contains(t)) return Ask.allow;
+  if (_free.contains(t) || (always.contains(tool) && canAlwaysAllow(tool))) return Ask.allow;
   switch (t) {
     case 'Edit' || 'Write' || 'MultiEdit' || 'NotebookEdit':
       return inside('${input['file_path'] ?? input['notebook_path'] ?? ''}', cwd) ? low : Ask.askEach;
@@ -464,6 +468,24 @@ Ask decide(String tool, Map input, String cwd, {required bool turnApproved}) {
   return Ask.askEach;
 }
 
+/// Tools MCP de terceros (p. ej. de un plugin) que el usuario eligió "SIEMPRE PERMITIR". Las del propio launcher
+/// (android_shell, install_apk, tabs_set, session_new…) nunca se ofrecen: siempre se confirman.
+bool canAlwaysAllow(String tool) => tool.startsWith('mcp__') && !tool.startsWith('mcp__launcher__');
+
+final alwaysAllowed = <String>{};
+final _allowPrefs = SharedPreferencesAsync();
+final Future<void> _allowLoaded = _allowPrefs
+    .getStringList('always_allowed')
+    .then((l) => alwaysAllowed.addAll(l ?? const []));
+
+/// Comandos y skills que informa Claude Code en `system/init`: skills primero (lo que el usuario instaló), después
+/// los comandos propios. Sin duplicados.
+List<String> commandsFrom(Map init) {
+  final skills = [for (final s in (init['skills'] as List? ?? const [])) '$s'];
+  final all = [for (final c in (init['slash_commands'] as List? ?? const [])) '$c'];
+  return {...skills, ...all}.toList();
+}
+
 /// Qué tool, sobre qué y qué puede romper: el texto del diálogo de permiso.
 String repercussions(String tool, Map input) {
   final t = bareTool(tool);
@@ -475,6 +497,7 @@ String repercussions(String tool, Map input) {
     'android_shell' => 'Corre como shell de Android: puede cambiar ajustes, desinstalar o frenar apps.',
     'install_apk' => 'Instala o actualiza una app. Si es el launcher, se cierra y vuelve a abrir.',
     'tabs_set' => 'Reemplaza todas tus pestañas: las que no estén en la lista nueva se pierden.',
+    'session_new' => 'Crea una sesión nueva de Claude (gasta uso de tu plan) y le manda un primer mensaje.',
     _ => 'Tool sin política conocida: no sé qué puede hacer.',
   };
   return '$t${on == null ? '' : ': $on'}\n$risk';
@@ -526,6 +549,19 @@ final _tools = [
     'name': 'tabs_get',
     'description': 'Pestañas del launcher (JSON: [{kind, name, ...config}]).',
     'inputSchema': _schema({}),
+  },
+  {
+    'name': 'session_new',
+    'description':
+        'Crea una sesión nueva de Claude en el launcher y le manda el mensaje inicial. Con `project` la mete en ese '
+        'proyecto de la lista de sesiones (lo crea si no existe). El mensaje tiene que bastarse solo: la sesión nueva '
+        'no ve esta conversación. `cwd` (opcional): carpeta absoluta; por defecto la de la sesión que llama.',
+    'inputSchema': _schema({'message': 'string'}, why: true)
+      ..['properties'] = {
+        ...(_schema({'message': 'string'}, why: true)['properties']! as Map),
+        'project': {'type': 'string', 'description': 'Nombre del proyecto donde va la sesión nueva (opcional).'},
+        'cwd': {'type': 'string', 'description': 'Carpeta absoluta de la sesión nueva (opcional).'},
+      },
   },
   {
     'name': 'tabs_set',
@@ -615,6 +651,7 @@ Future<Map<String, Object>> _call(String name, Map args, Uri from) async {
       'launch_app' => await _launch('${args['package']}'),
       'tabs_get' => jsonEncode(tabStore.tabs),
       'tabs_set' => await _setTabs(args['tabs']),
+      'session_new' => _sessionNew(args, from),
       _ => throw 'Tool desconocida: $name',
     };
   } on PlatformException catch (e) {
@@ -728,6 +765,67 @@ Future<String?> askClaude(BuildContext ctx, Map q) {
   );
 }
 
+/// `session_new`: sesión nueva (en un proyecto, si se pidió) con su mensaje inicial. No cambia la pestaña: la que
+/// llama sigue donde está y la nueva aparece en la lista de sesiones.
+String _sessionNew(Map args, Uri from) {
+  final message = '${args['message'] ?? ''}'.trim();
+  if (message.isEmpty) throw 'Falta `message`: el primer mensaje de la sesión nueva.';
+  final given = '${args['cwd'] ?? ''}'.trim();
+  final cwd = given.isNotEmpty ? given : (from.queryParameters['cwd'] ?? '/root');
+  if (!cwd.startsWith('/')) throw '`cwd` tiene que ser una ruta absoluta: $cwd';
+  final name = '${args['project'] ?? ''}'.trim();
+  final id = uuid4();
+  if (name.isNotEmpty) {
+    final p = projects.byName(name);
+    final pid = p == null ? projects.create(name, const []) : p['id'] as String;
+    projects.add(pid, id);
+  }
+  bridge
+    ..open(id, cwd)
+    ..send(id, cwd, message);
+  Future<void>.delayed(const Duration(seconds: 2), bridge.refreshSessions);
+  return 'Sesión creada${name.isEmpty ? '' : ' en el proyecto "$name"'} ($cwd, id $id). Ya está trabajando en el mensaje.';
+}
+
+/// ExitPlanMode: muestra el plan y pide aprobarlo (antes pasaba solo). Sin pantalla se deniega para no ejecutar a ciegas.
+Future<String> _approvePlan(Map input, bool auto) async {
+  final ctx = navigatorKey.currentContext;
+  final ok =
+      auto ||
+      (ctx != null &&
+          await showPixelDialog<bool>(
+                ctx,
+                'Plan de Claude',
+                (c) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('${input['plan'] ?? '(sin texto)'}', style: Px.text),
+                    const SizedBox(height: 8),
+                    PixelTile(
+                      autofocus: true,
+                      label: '${padLabel(PadButton.ok)} APROBAR PLAN',
+                      onTap: () => Navigator.pop(c, true),
+                    ),
+                    const SizedBox(height: 4),
+                    PixelTile(
+                      label: '${padLabel(PadButton.back)} SEGUIR AJUSTANDO',
+                      onTap: () => Navigator.pop(c, false),
+                    ),
+                  ],
+                ),
+              ) ==
+              true);
+  return jsonEncode(
+    ok
+        ? {'behavior': 'allow', 'updatedInput': input}
+        : {
+            'behavior': 'deny',
+            'message': 'El usuario no aprobó el plan: seguí en modo plan y ajustalo con lo que te diga.',
+          },
+  );
+}
+
 /// El pedido de permiso de Claude: según la política, deja pasar o pregunta con un diálogo pixel.
 /// El puente pone la sesión y su carpeta en la URL del MCP (`/mcp?session=…&cwd=…`).
 Future<String> _approve(Map args, Uri from) async {
@@ -749,33 +847,39 @@ Future<String> _approve(Map args, Uri from) async {
       'updatedInput': {...input, 'answers': answers},
     });
   }
-  final ask = decide(tool, input, cwd, turnApproved: bridge.approvedTurn.contains(id));
+  await _allowLoaded;
+  final ask = decide(tool, input, cwd, turnApproved: bridge.approvedTurn.contains(id), always: alwaysAllowed);
   // modo AUTO de la pestaña que muestra esta sesión: todo permitido, sin preguntar
   final auto = tabStore.tabs.any((t) => t['session'] == id && t['auto'] == true);
+  if (bareTool(tool) == 'ExitPlanMode') return _approvePlan(input, auto);
   var ok = auto || ask == Ask.allow;
   final ctx = navigatorKey.currentContext;
-  if (!ok && ctx != null) {
-    ok =
-        await showPixelDialog<bool>(
-          ctx,
-          ask == Ask.askTurn ? '¿Permitir? (vale por este turno)' : '¿Permitir?',
-          (c) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(repercussions(tool, input), style: Px.text),
-              const SizedBox(height: 8),
-              PixelTile(
-                autofocus: true,
-                label: '${padLabel(PadButton.ok)} PERMITIR',
-                onTap: () => Navigator.pop(c, true),
-              ),
-              const SizedBox(height: 4),
-              PixelTile(label: '${padLabel(PadButton.back)} DENEGAR', onTap: () => Navigator.pop(c, false)),
-            ],
-          ),
-        ) ==
-        true;
+  if (!ok && ctx != null && ctx.mounted) {
+    final answer = await showPixelDialog<Object>(
+      ctx,
+      ask == Ask.askTurn ? '¿Permitir? (vale por este turno)' : '¿Permitir?',
+      (c) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(repercussions(tool, input), style: Px.text),
+          const SizedBox(height: 8),
+          PixelTile(autofocus: true, label: '${padLabel(PadButton.ok)} PERMITIR', onTap: () => Navigator.pop(c, true)),
+          const SizedBox(height: 4),
+          if (canAlwaysAllow(tool)) ...[
+            const SizedBox(height: 4),
+            PixelTile(label: 'SIEMPRE PERMITIR ESTA TOOL', onTap: () => Navigator.pop(c, 'always')),
+          ],
+          const SizedBox(height: 4),
+          PixelTile(label: '${padLabel(PadButton.back)} DENEGAR', onTap: () => Navigator.pop(c, false)),
+        ],
+      ),
+    );
+    if (answer == 'always') {
+      alwaysAllowed.add(tool);
+      _allowPrefs.setStringList('always_allowed', alwaysAllowed.toList());
+    }
+    ok = answer == true || answer == 'always';
     if (ok && ask == Ask.askTurn && id != null) bridge.approvedTurn.add(id);
   }
   return jsonEncode(

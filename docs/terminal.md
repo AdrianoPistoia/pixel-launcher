@@ -87,6 +87,7 @@ Exige `Authorization: Bearer <token>` (si no, `401`). Métodos desconocidos con 
 | `install_apk` | `setsid nohup pm install -r -d <path>` vía Shizuku (desacoplado: Shizuku mata los procesos de la app cuando ella muere). Responde antes de instalar. Log en `/data/local/tmp/pixel-install.log`. El APK tiene que estar en `/sdcard` | cada vez |
 | `apps` | Apps instaladas con aperturas | libre |
 | `launch_app` | Abre una app con `store.launch` | libre |
+| `session_new` | Crea una sesión nueva (`message` obligatorio; `project` opcional, lo crea si no existe; `cwd` opcional, por defecto el de la sesión que llama) y le manda el primer mensaje. No cambia la pestaña de quien llama | cada vez |
 | `tabs_get` / `tabs_set` | Lee o reemplaza las pestañas del launcher (el mismo JSON que `tabStore`) | `tabs_set` cada vez |
 
 ## Política de permisos (`decide` en `lib/claude.dart`, con tests)
@@ -145,3 +146,21 @@ elijas, así que un `.claude/` del repo no les llegaría. Bajo `claude -p` corre
 (fracción 0–1) con su `resetsAt`; el nivel de arriba solo trae `status`. `usageWindows` (`lib/claude.dart`) las separa por
 nombre. El puente guarda el último aviso en `~/.pixel/usage.json` y lo manda en `hello`, así el diálogo muestra datos al
 abrir el launcher aunque todavía no hayas escrito nada. El dato llega en cada turno (al primer response de la API).
+
+## Sesiones desde otra sesión, proyectos vacíos y otras mejoras del chat
+
+- **`/start-from-project-session [proyecto] [qué debe llevar]`** (skill del plugin; Claude también la usa si se lo pedís
+  con palabras): redacta un mensaje inicial que se baste solo (la sesión nueva no ve la conversación) y llama a
+  `session_new`. La sesión queda en el proyecto (se crea si no existe) y aparece en la lista; la actual sigue como está.
+- **`+ NUEVO PROYECTO`** en la lista de sesiones: crea un proyecto vacío (`projects.create(name, [])`).
+- **`/ COMANDOS`** en la caja de mensaje: lista las skills y comandos que Claude informa en `system/init`
+  (`slash_commands` y `skills`; skills primero). En `-p` los comandos `/…` andan como texto del mensaje (verificado con
+  `/usage`, `/context` y `/model`). La lista llega con el primer mensaje de cualquier sesión.
+- **Plan:** `ExitPlanMode` ya no se aprueba solo; muestra el plan con APROBAR PLAN / SEGUIR AJUSTANDO. Para entrar en modo
+  plan: `/ COMANDOS` → `/plan`.
+- **SIEMPRE PERMITIR ESTA TOOL** en el diálogo de permisos de tools MCP de terceros (p. ej. de un plugin); se guarda en
+  `always_allowed`. Las del launcher (`android_shell`, `install_apk`, `tabs_set`, `session_new`) siempre se confirman.
+- El chat muestra reintentos de la API (`api_retry`) y cuántas tools quedaron sin permiso al final de cada turno.
+- Remote control no se puede combinar con `-p` (es del `claude` interactivo): el chat pixel ocupa su lugar.
+- Pendiente: `PushNotification` no muestra nada en `-p`; haría falta una notificación nativa (Kotlin + permiso
+  POST_NOTIFICATIONS).

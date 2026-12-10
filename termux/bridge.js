@@ -12,7 +12,7 @@ const PORT = +process.env.PORT || 8765;
 const STYLE = 'En este chat cada comando se muestra como una caja con un TÍTULO. Al usar Bash (o cualquier tool con campo `description`) completá siempre `description` con 3 a 6 palabras en español que digan el OBJETIVO del comando, no qué hace (ej. "Instalar dependencias", "Ver qué ocupa espacio"). Ese título es lo que ve el usuario: no empieces los scripts con comentarios que expliquen para qué son.';
 const EXTRA = (process.env.CLAUDE_BRIDGE_ARGS || '').split(/\s+/).filter(Boolean); // ej. "--model haiku" (solo test)
 // Sube este número cuando cambie el protocolo: el launcher reinicia solo el puente viejo.
-const VERSION = 7;
+const VERSION = 8;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 fs.mkdirSync(DIR, { recursive: true });
@@ -99,6 +99,21 @@ process.stdin.on('data', c => (d += c)).on('end', () => {
   }
   if (['Read', 'Glob', 'Grep', 'LS'].includes(t)) out('allow', 'lectura libre');
 });
+`,
+  'skills/start-from-project-session/SKILL.md': `---
+name: start-from-project-session
+description: Crear una sesión nueva de Claude en un proyecto de la lista de sesiones del launcher, con un primer mensaje que resume lo necesario de esta conversación. Usar cuando el usuario pida pasar el trabajo a otra sesión o proyecto, o escriba /start-from-project-session.
+argument-hint: "[nombre del proyecto] [qué debe llevar el mensaje inicial]"
+---
+
+# Empezar una sesión nueva desde esta
+
+Argumentos del usuario: $ARGUMENTS
+
+1. El primer argumento es el **nombre del proyecto** (una palabra, o varias entre comillas). El resto es una indicación de qué tiene que llevar la sesión nueva. Si falta el nombre, preguntalo.
+2. Redactá un **mensaje inicial que se baste solo**: la sesión nueva no ve esta conversación. Incluí el objetivo, el contexto necesario (decisiones tomadas, rutas de archivos, comandos, estado actual) y qué sigue. Es una síntesis, no un volcado: sin saludos ni relleno, en español rioplatense.
+3. Llamá a la tool \`mcp__launcher__session_new\` con \`project\` (el nombre), \`message\` (el texto del paso 2) y \`description\` (ej. "Crear sesión nueva"). Pasá \`cwd\` solo si el usuario pidió otra carpeta: por defecto usa la de esta sesión.
+4. Confirmá en una línea que la sesión se creó y en qué proyecto. No sigas trabajando en lo que se delegó.
 `,
   'skills/build-apk/SKILL.md': `---
 name: build-apk

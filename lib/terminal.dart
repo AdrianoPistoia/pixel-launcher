@@ -132,6 +132,13 @@ List<Line> chatLines(List<Map> events, String cwd) {
           ];
         }(),
         'result' => [_result(ev)],
+        'system' when ev['subtype'] == 'api_retry' => [
+          (
+            Msg.status,
+            '· reintentando (${ev['error'] ?? 'error'}) ${ev['attempt'] ?? '?'}/${ev['max_retries'] ?? '?'}',
+            null,
+          ),
+        ],
         _ => const <Line>[],
       },
   ];
@@ -176,9 +183,11 @@ Line _result(Map ev) {
       : ev['is_error'] == true
       ? 'error'
       : 'listo';
+  final denied = (ev['permission_denials'] as List?)?.length ?? 0;
   return (
     Msg.status,
-    '— $what · ${secs.toStringAsFixed(1)} s${cost == null ? '' : ' · US\$ ${cost.toStringAsFixed(3)}'}',
+    '— $what · ${secs.toStringAsFixed(1)} s${cost == null ? '' : ' · US\$ ${cost.toStringAsFixed(3)}'}'
+        '${denied == 0 ? '' : ' · $denied sin permiso'}',
     null,
   );
 }
@@ -253,6 +262,7 @@ const _toolTitles = {
   'launch_app': 'Abrir app',
   'tabs_get': 'Ver pestañas',
   'tabs_set': 'Cambiar pestañas',
+  'session_new': 'Crear sesión nueva',
 };
 
 /// Título de una tool: el objetivo que mandó Claude en `description`; si no, el de [_toolTitles].
@@ -634,6 +644,20 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
               runSpacing: 4,
               children: [
                 PixelTile(
+                  label: '/ COMANDOS',
+                  onTap: () => showPixelMenu(ctx, 'Comandos y skills', [
+                    if (bridge.commands.isEmpty) ('Todavía no hay lista: mandá un mensaje y vuelve a abrir', () {}),
+                    for (final c in bridge.commands)
+                      (
+                        '/$c',
+                        () {
+                          input.text = '/$c ';
+                          input.selection = TextSelection.collapsed(offset: input.text.length);
+                        },
+                      ),
+                  ]),
+                ),
+                PixelTile(
                   label: 'ADJUNTAR',
                   onTap: () async {
                     final picked = await pickAttachments();
@@ -919,6 +943,8 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
         padding: const EdgeInsets.only(right: Px.unit * 2, bottom: Px.unit * 2),
         children: [
           PixelTile(autofocus: true, label: '+ NUEVA SESIÓN', onTap: _newSession),
+          const SizedBox(height: 4),
+          PixelTile(label: '+ NUEVO PROYECTO', onTap: () => _newProject(const [])),
           const SizedBox(height: 4),
           PixelTile(label: 'INSTALACIÓN Y LOGIN', onTap: () => setState(() => showSteps = true)),
           // mientras se arrastra una sesión de un proyecto: soltarla acá la saca

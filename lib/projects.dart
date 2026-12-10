@@ -62,12 +62,16 @@ class SessionProjects extends ChangeNotifier {
 
   Map<String, dynamic>? byId(String id) => list.where((p) => p['id'] == id).firstOrNull;
 
+  /// Proyecto por nombre (sin distinguir mayúsculas), o null.
+  Map<String, dynamic>? byName(String name) =>
+      list.where((p) => '${p['name']}'.toLowerCase() == name.trim().toLowerCase()).firstOrNull;
+
   /// Proyecto que contiene la sesión [sid], o null.
   Map<String, dynamic>? of(String sid) => list.where((p) => (p['ids'] as List).contains(sid)).firstOrNull;
 
   List<String> idsOf(Map<String, dynamic> p) => p['ids'] as List<String>;
 
-  /// Proyecto nuevo con las sesiones [ids] (salen de donde estaban). Devuelve su id.
+  /// Proyecto nuevo con las sesiones [ids] (salen de donde estaban; vacío = proyecto vacío). Devuelve su id.
   String create(String name, List<String> ids) {
     for (final s in ids) {
       _take(s);

@@ -191,6 +191,29 @@ void main() {
     );
   });
 
+  test('ExitPlanMode ya no es libre; "siempre permitir" solo vale para tools MCP de terceros', () {
+    expect(decide('ExitPlanMode', {}, '/p', turnApproved: false), Ask.askEach);
+    expect(decide('mcp__plugin_x__leer', {}, '/p', turnApproved: false), Ask.askEach);
+    expect(decide('mcp__plugin_x__leer', {}, '/p', turnApproved: false, always: {'mcp__plugin_x__leer'}), Ask.allow);
+    expect(canAlwaysAllow('mcp__plugin_x__leer'), isTrue);
+    expect(canAlwaysAllow('mcp__launcher__install_apk'), isFalse);
+    expect(canAlwaysAllow('Bash'), isFalse);
+    // las del launcher no se liberan ni aunque estén en la lista
+    expect(
+      decide('mcp__launcher__install_apk', {}, '/p', turnApproved: false, always: {'mcp__launcher__install_apk'}),
+      Ask.askEach,
+    );
+  });
+
+  test('comandos del init: skills primero, sin duplicados', () {
+    final c = commandsFrom({
+      'skills': ['verify', 'ai-flow:flow'],
+      'slash_commands': ['clear', 'verify', 'compact'],
+    });
+    expect(c, ['verify', 'ai-flow:flow', 'clear', 'compact']);
+    expect(commandsFrom({}), isEmpty);
+  });
+
   test('uso: el porcentaje real sale de unifiedWindows del rate_limit_info', () {
     final w = usageWindows({
       'status': 'allowed',
