@@ -22,6 +22,9 @@ public class Server {
         int port = Integer.parseInt(a[0]);
         final String token = a[1];
         ServerSocket ss = new ServerSocket(port, 8, InetAddress.getByName("127.0.0.1"));
+        Runtime.getRuntime().addShutdownHook(new Thread(() ->
+                System.out.println("s6 saliendo (señal o System.exit) tras " + (System.currentTimeMillis() - START) / 1000 + " s")));
+        System.out.println("s6 inicio " + new java.util.Date());
         System.out.println("s6 listo uid=" + android.os.Process.myUid() + " pid=" + android.os.Process.myPid());
         while (true) {
             final Socket s = ss.accept();

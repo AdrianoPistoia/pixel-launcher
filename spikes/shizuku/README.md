@@ -133,6 +133,17 @@ que el proceso sobreviva al cierre de la sesión ADB.
   dentro del mismo comando y con doble fork.
 - `connectTls` reconectó en 117 ms tras cerrar y reabrir la app, sin re-emparejar (S3 parte 1 confirmada de nuevo).
 
+### Medido: el server SÍ sobrevive a la sesión ADB (2026-12-11, 17:11–17:12)
+- Lanzado con `(CLASSPATH=… setsid nohup app_process /system/bin --nice-name=s6srv … >log 2>&1 </dev/null &); sleep 2`
+  el proceso quedó vivo: usuario `shell`, PPID 1, estado S (`do_sys_poll`), pid 22194. Un `ps` en una **sesión ADB
+  posterior** (≈1 min después, app reabierta) lo seguía mostrando. Sobrevive al cierre de la sesión y de la app.
+- No se separó qué parte del cambio lo arregló (subshell, `sleep 2` o ambos). El intento anterior, sin subshell ni
+  `sleep`, murió antes de imprimir nada. El ahorro de batería no aparece como causa (sin icono de ahorro activo);
+  hipótesis: se mataba al terminar el shell antes de que la JVM arrancara.
+- Pendiente: SELinux (¿la app puede conectar por TCP al server?), modo avión, pantalla apagada, tiempo largo, reinicio.
+- `s1-adb` actualizado (botón 5 usa este método; `sh()` trata `Stream closed` vacío como salida vacía y reintenta
+  reconectando; el server loguea inicio y salida).
+
 ### Límites de esta sesión (no se pudo medir)
 - El `adb` de `/root/android-sdk/platform-tools` es x86-64 y este proot es aarch64: **no corre**. No hay adb
   desde acá. Todo lo que dependa de emparejar, conectar y reiniciar lo tiene que correr el usuario en el

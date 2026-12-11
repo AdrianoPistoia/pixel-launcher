@@ -97,15 +97,34 @@ public class MainActivity extends Activity {
     }
 
     private void run() throws Exception {
-        Mgr m = Mgr.get(this);
-        String cmd = cmdE.getText().toString();
         long t0 = SystemClock.elapsedRealtime();
-        try (AdbStream s = m.openStream("shell:" + cmd)) {
-            InputStream in = s.openInputStream();
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096]; int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            say("[" + (SystemClock.elapsedRealtime() - t0) + " ms] " + out.toString("UTF-8").trim());
+        String r = sh(cmdE.getText().toString());
+        say("[" + (SystemClock.elapsedRealtime() - t0) + " ms] " + (r.isEmpty() ? "(vacío)" : r));
+    }
+
+    /** Corre un comando por ADB. "Stream closed" sin datos (quirk de libadb) = salida vacía. Reintenta 1 vez reconectando. */
+    private String sh(String cmd) throws Exception {
+        Mgr m = Mgr.get(this);
+        for (int intento = 0; ; intento++) {
+            try {
+                if (!m.isConnected()) m.connectTls(this, 10_000);
+                try (AdbStream s = m.openStream("shell:" + cmd)) {
+                    InputStream in = s.openInputStream();
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    byte[] buf = new byte[4096]; int n;
+                    try {
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    } catch (java.io.IOException e) {
+                        if (!String.valueOf(e.getMessage()).contains("Stream closed")) throw e;
+                    }
+                    return out.toString("UTF-8").trim();
+                }
+            } catch (java.io.IOException | IllegalStateException e) {
+                if (intento >= 1) throw e;
+                say("reintento tras: " + e);
+                try { m.disconnect(); } catch (Exception ignored) {}
+                m.connectTls(this, 10_000);
+            }
         }
     }
 
@@ -125,18 +144,13 @@ public class MainActivity extends Activity {
                     .putString("token", java.util.UUID.randomUUID().toString()).apply();
         }
         int port = p.getInt("port", 0); String tok = p.getString("token", "");
-        Mgr m = Mgr.get(this);
-        if (!m.isConnected()) { say("conectando ADB…"); m.connectTls(this, 10_000); }
-        String cmd = "CLASSPATH=" + getPackageCodePath() + " nohup setsid app_process /system/bin --nice-name=s6srv "
-                + "ar.spike.adb.Server " + port + " " + tok + " >/data/local/tmp/s6.log 2>&1 </dev/null & echo lanzado";
+        // subshell + setsid + nohup + sleep: medido que así sobrevive al cierre de la sesión ADB
+        String cmd = "(CLASSPATH=" + getPackageCodePath() + " setsid nohup app_process /system/bin --nice-name=s6srv "
+                + "ar.spike.adb.Server " + port + " " + tok + " >/data/local/tmp/s6.log 2>&1 </dev/null &); sleep 2; "
+                + "ps -A | grep s6srv; echo FIN";
         long t0 = SystemClock.elapsedRealtime();
-        try (AdbStream s = m.openStream("shell:" + cmd)) {
-            InputStream in = s.openInputStream();
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[1024]; int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            say("start [" + (SystemClock.elapsedRealtime() - t0) + " ms] " + out.toString("UTF-8").trim() + " puerto " + port);
-        }
+        String r = sh(cmd);
+        say("start [" + (SystemClock.elapsedRealtime() - t0) + " ms] puerto " + port + "\n" + r);
     }
 
     private void srvCall(String cmd) throws Exception {
