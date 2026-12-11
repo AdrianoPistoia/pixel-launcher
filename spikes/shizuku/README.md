@@ -93,11 +93,20 @@ Datos del equipo: Android 16 (SDK 36), RedMagic NX779J, depuración inalámbrica
   nada sobre persistencia. S3 se mide cerrando la app (o reiniciando) y viendo si dice "cargada de disco" y si
   `connectTls` conecta sin volver a emparejar.
 
+- **S1 sin red: NO anda.** Con modo avión (y también con solo el Wi-Fi apagado, según el usuario) `connectTls` falló
+  con `Timed out while trying to find a valid host address and port` y luego `Not connected to ADB`. La
+  depuración inalámbrica depende de que haya Wi-Fi: sin red no hay conexión ADB propia. *Sin separar* si Android
+  apaga el toggle o si `adbd` sigue vivo pero no se anuncia por mDNS (no se leyó `adb_wifi_enabled` en ese momento).
+  Consecuencia: el camino A (ADB propio cada vez) **no sirve sin Wi-Fi**; solo el camino B (server de larga vida
+  que ya arrancó) seguiría andando sin red, *hipótesis a medir en S6*.
+- **S3 parte 1 (cerrar la app): clave persistida OK.** Tras reabrir la app el log dijo "clave cargada de disco".
+  Falta ver si conecta sin re-emparejar con Wi-Fi prendido, y el reinicio del teléfono.
+
 ### Límites de esta sesión (no se pudo medir)
 - El `adb` de `/root/android-sdk/platform-tools` es x86-64 y este proot es aarch64: **no corre**. No hay adb
   desde acá. Todo lo que dependa de emparejar, conectar y reiniciar lo tiene que correr el usuario en el
   teléfono con la app de prueba.
-- Sin mediciones todavía: S1 con Wi-Fi apagado / modo avión, S3, S4, S5, S6. Nada de eso es
+- Sin mediciones todavía: S3 (reconectar sin re-emparejar, reinicio), S4, S5, S6. Nada de eso es
   resultado: son hipótesis.
 
 ### Próximo paso
