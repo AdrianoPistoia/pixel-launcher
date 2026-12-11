@@ -11,8 +11,8 @@ import java.net.Socket;
 
 /**
  * S6: server mínimo que corre como shell (uid 2000) lanzado por ADB con app_process.
- * Protocolo (una conexión por comando): línea 1 = token, línea 2 = comando. Respuesta: línea "code=N" y luego la
- * salida (stdout+stderr) hasta cerrar. Comando especial "__quit__" apaga el server. Solo escucha en 127.0.0.1.
+ * Protocolo (una conexión por comando): línea 1 = token, línea 2 = comando. Respuesta: línea "code=N out=L err=M" (L y M en bytes) y
+ * luego stdout y stderr por separado (igual que el {code,out,err} de Shizuku). Comando especial "__quit__" apaga el server. Solo escucha en 127.0.0.1.
  * Uso: CLASSPATH=<apk> app_process /system/bin --nice-name=s6srv ar.spike.adb.Server <puerto> <token>
  */
 public class Server {
@@ -37,24 +37,33 @@ public class Server {
             c.setSoTimeout(5000);
             BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
             OutputStream o = c.getOutputStream();
-            if (!token.equals(r.readLine())) { o.write("code=-1\nbad token\n".getBytes()); return; }
+            if (!token.equals(r.readLine())) { o.write("code=-1 out=0 err=9\nbad token".getBytes()); return; }
             String cmd = r.readLine();
             if (cmd == null) return;
-            if (cmd.equals("__quit__")) { o.write("code=0\nbye\n".getBytes()); o.flush(); System.exit(0); }
+            if (cmd.equals("__quit__")) { o.write("code=0 out=3 err=0\nbye".getBytes()); o.flush(); System.exit(0); }
             if (cmd.equals("__info__")) {
-                String t = "code=0\nuid=" + android.os.Process.myUid() + " pid=" + android.os.Process.myPid()
-                        + " uptime_s=" + (System.currentTimeMillis() - START) / 1000 + "\n";
-                o.write(t.getBytes()); return;
+                String t = "uid=" + android.os.Process.myUid() + " pid=" + android.os.Process.myPid()
+                        + " uptime_s=" + (System.currentTimeMillis() - START) / 1000;
+                o.write(("code=0 out=" + t.length() + " err=0\n" + t).getBytes()); return;
             }
-            Process p = new ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start();
+            final Process p = new ProcessBuilder("sh", "-c", cmd).start();
             p.getOutputStream().close();
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            InputStream in = p.getInputStream();
+            final ByteArrayOutputStream out = new ByteArrayOutputStream(), err = new ByteArrayOutputStream();
+            Thread te = new Thread(() -> pump(p.getErrorStream(), err));
+            te.start();
+            pump(p.getInputStream(), out);
+            te.join();
+            int code = p.waitFor();
+            o.write(("code=" + code + " out=" + out.size() + " err=" + err.size() + "\n").getBytes());
+            o.write(out.toByteArray());
+            o.write(err.toByteArray());
+        } catch (Exception ignored) {}
+    }
+
+    static void pump(InputStream in, ByteArrayOutputStream out) {
+        try {
             byte[] buf = new byte[4096]; int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            int code = p.waitFor();
-            o.write(("code=" + code + "\n").getBytes());
-            o.write(out.toByteArray());
         } catch (Exception ignored) {}
     }
 }

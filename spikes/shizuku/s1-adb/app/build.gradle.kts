@@ -4,7 +4,7 @@ android {
     namespace = "ar.spike.adb"
     compileSdk = 36
     defaultConfig {
-        applicationId = "ar.spike.adb"
+        applicationId = (project.findProperty("appId") as String?) ?: "ar.spike.adb"
         minSdk = 30
         targetSdk = 36
         versionCode = 1

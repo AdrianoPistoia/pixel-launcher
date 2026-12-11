@@ -166,6 +166,17 @@ que el proceso sobreviva al cierre de la sesión ADB.
   depuración inalámbrica volvió sola; el usuario solo confirmó "persistió la clave". Para el relanzamiento tras
   reinicio hace falta Wi-Fi y depuración inalámbrica activas (ver conclusión del S3 abajo cuando se complete).
 
+### S5 — paridad (código compilado, sin probar)
+`s1-adb` ahora: el server devuelve `code=N out=L err=M` + stdout y stderr **por separado** (como el `{code,out,err}` de
+Shizuku) y hay tres botones que corren todo **por el server** (sin sesión ADB):
+- **S5a:** `id`, `ls /no/existe` (debe dar code≠0 y err), `settings get global adb_wifi_enabled`.
+- **S5b:** `pm install -r /sdcard/Download/s5-dummy.apk` (APK con otro applicationId, `ar.spike.adbdummy`, para no
+  pisar la app de prueba), `pm path` y `pm uninstall`. Compara con `install_apk` de hoy.
+- **S5c:** lee, aplica y relee las dos líneas de procesos fantasma (`settings put global
+  settings_enable_monitor_phantom_procs false`, `device_config put activity_manager max_phantom_processes 2147483647`).
+  Son los mismos valores que ya aplica PERMISO SHIZUKU en TERMINAL (idempotente).
+Para que valga hay que parar los servers viejos (protocolo anterior) y relanzar: botón 8, `kill 22194`, botón 5.
+
 ### Límites de esta sesión (no se pudo medir)
 - El `adb` de `/root/android-sdk/platform-tools` es x86-64 y este proot es aarch64: **no corre**. No hay adb
   desde acá. Todo lo que dependa de emparejar, conectar y reiniciar lo tiene que correr el usuario en el

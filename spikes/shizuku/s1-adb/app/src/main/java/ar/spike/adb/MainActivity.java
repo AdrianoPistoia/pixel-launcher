@@ -38,6 +38,9 @@ public class MainActivity extends Activity {
         root.addView(btn("5. S6: arrancar server (por ADB)", () -> bg(this::srvStart)));
         root.addView(btn("6. S6: consultar server (info)", () -> bg(() -> srvCall("__info__"))));
         root.addView(btn("7. S6: comando por server", () -> bg(() -> srvCall(cmdE.getText().toString()))));
+        root.addView(btn("S5a: shell {code,out,err}", () -> bg(this::s5Shell)));
+        root.addView(btn("S5b: instalar APK dummy y desinstalar", () -> bg(this::s5Install)));
+        root.addView(btn("S5c: procesos fantasma (get, put, get)", () -> bg(this::s5Phantom)));
         root.addView(btn("8. S6: parar server", () -> bg(() -> srvCall("__quit__"))));
         log = new TextView(this);
         log.setTextIsSelectable(true);
@@ -153,23 +156,73 @@ public class MainActivity extends Activity {
         say("start [" + (SystemClock.elapsedRealtime() - t0) + " ms] puerto " + port + "\n" + r);
     }
 
-    private void srvCall(String cmd) throws Exception {
+    /** Devuelve {code, out, err} como Shizuku. Lanza IOException si el server no responde. */
+    private String[] srvExec(String cmd, int timeoutMs) throws Exception {
         android.content.SharedPreferences p = prefs();
         int port = p.getInt("port", 0);
-        if (port == 0) { say("server nunca arrancado"); return; }
-        long t0 = SystemClock.elapsedRealtime();
+        if (port == 0) throw new java.io.IOException("server nunca arrancado");
         try (java.net.Socket s = new java.net.Socket()) {
             s.connect(new java.net.InetSocketAddress("127.0.0.1", port), 3000);
-            s.setSoTimeout(8000);
+            s.setSoTimeout(timeoutMs);
             s.getOutputStream().write((p.getString("token", "") + "\n" + cmd + "\n").getBytes("UTF-8"));
             s.getOutputStream().flush();
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            ByteArrayOutputStream all = new ByteArrayOutputStream();
             InputStream in = s.getInputStream();
             byte[] buf = new byte[4096]; int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            say("srv [" + (SystemClock.elapsedRealtime() - t0) + " ms] " + out.toString("UTF-8").trim());
+            while ((n = in.read(buf)) > 0) all.write(buf, 0, n);
+            byte[] b = all.toByteArray();
+            int nl = 0; while (nl < b.length && b[nl] != '\n') nl++;
+            String[] h = new String(b, 0, nl, "UTF-8").split(" ");
+            int code = Integer.parseInt(h[0].substring(5)), lo = Integer.parseInt(h[1].substring(4)),
+                    le = Integer.parseInt(h[2].substring(4));
+            String o = new String(b, nl + 1, lo, "UTF-8"), e = new String(b, nl + 1 + lo, le, "UTF-8");
+            return new String[]{String.valueOf(code), o, e};
+        }
+    }
+
+    private void srvCall(String cmd) throws Exception {
+        long t0 = SystemClock.elapsedRealtime();
+        try {
+            String[] r = srvExec(cmd, 8000);
+            say("srv [" + (SystemClock.elapsedRealtime() - t0) + " ms] code=" + r[0] + " out=" + r[1].trim()
+                    + (r[2].isEmpty() ? "" : " err=" + r[2].trim()));
         } catch (java.io.IOException e) {
             say("srv SIN RESPUESTA: " + e);
+        }
+    }
+
+    // ---- S5: paridad con lo que hoy hace Shizuku, todo POR EL SERVER (sin red ni sesión ADB) ----
+    private void s5Shell() throws Exception {
+        for (String c : new String[]{"id", "ls /no/existe", "settings get global adb_wifi_enabled"}) {
+            long t0 = SystemClock.elapsedRealtime();
+            String[] r = srvExec(c, 8000);
+            say("S5a `" + c + "` [" + (SystemClock.elapsedRealtime() - t0) + " ms] code=" + r[0]
+                    + " out=" + r[1].trim() + " err=" + r[2].trim());
+        }
+    }
+
+    private void s5Install() throws Exception {
+        String apk = "/sdcard/Download/s5-dummy.apk";
+        for (String c : new String[]{"pm install -r " + apk, "pm path ar.spike.adbdummy", "pm uninstall ar.spike.adbdummy"}) {
+            long t0 = SystemClock.elapsedRealtime();
+            String[] r = srvExec(c, 60000);
+            say("S5b `" + c + "` [" + (SystemClock.elapsedRealtime() - t0) + " ms] code=" + r[0]
+                    + " out=" + r[1].trim() + " err=" + r[2].trim());
+        }
+    }
+
+    private void s5Phantom() throws Exception {
+        String[] c = {
+            "settings get global settings_enable_monitor_phantom_procs",
+            "device_config get activity_manager max_phantom_processes",
+            "settings put global settings_enable_monitor_phantom_procs false",
+            "device_config put activity_manager max_phantom_processes 2147483647",
+            "settings get global settings_enable_monitor_phantom_procs",
+            "device_config get activity_manager max_phantom_processes"};
+        for (String x : c) {
+            String[] r = srvExec(x, 8000);
+            say("S5c `" + x.replace("global ", "").replace("activity_manager ", "") + "` code=" + r[0]
+                    + " out=" + r[1].trim() + " err=" + r[2].trim());
         }
     }
 }
