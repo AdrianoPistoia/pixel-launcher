@@ -35,6 +35,10 @@ public class MainActivity extends Activity {
         root.addView(cmdE);
         root.addView(btn("4. Correr comando", () -> bg(this::run)));
         root.addView(btn("Estado", () -> bg(this::status)));
+        root.addView(btn("5. S6: arrancar server (por ADB)", () -> bg(this::srvStart)));
+        root.addView(btn("6. S6: consultar server (info)", () -> bg(() -> srvCall("__info__"))));
+        root.addView(btn("7. S6: comando por server", () -> bg(() -> srvCall(cmdE.getText().toString()))));
+        root.addView(btn("8. S6: parar server", () -> bg(() -> srvCall("__quit__"))));
         log = new TextView(this);
         log.setTextIsSelectable(true);
         ScrollView sv = new ScrollView(this);
@@ -109,5 +113,49 @@ public class MainActivity extends Activity {
         Mgr m = Mgr.get(this);
         say("conectado=" + m.isConnected() + " clave=" + (m.loadedFromDisk ? "de disco" : "nueva")
                 + " t=" + new java.util.Date());
+    }
+
+    // ---- S6 ----
+    private android.content.SharedPreferences prefs() { return getSharedPreferences("s6", MODE_PRIVATE); }
+
+    private void srvStart() throws Exception {
+        android.content.SharedPreferences p = prefs();
+        if (!p.contains("port")) {
+            p.edit().putInt("port", 40000 + new java.util.Random().nextInt(20000))
+                    .putString("token", java.util.UUID.randomUUID().toString()).apply();
+        }
+        int port = p.getInt("port", 0); String tok = p.getString("token", "");
+        Mgr m = Mgr.get(this);
+        if (!m.isConnected()) { say("conectando ADB…"); m.connectTls(this, 10_000); }
+        String cmd = "CLASSPATH=" + getPackageCodePath() + " nohup setsid app_process /system/bin --nice-name=s6srv "
+                + "ar.spike.adb.Server " + port + " " + tok + " >/data/local/tmp/s6.log 2>&1 </dev/null & echo lanzado";
+        long t0 = SystemClock.elapsedRealtime();
+        try (AdbStream s = m.openStream("shell:" + cmd)) {
+            InputStream in = s.openInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[1024]; int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            say("start [" + (SystemClock.elapsedRealtime() - t0) + " ms] " + out.toString("UTF-8").trim() + " puerto " + port);
+        }
+    }
+
+    private void srvCall(String cmd) throws Exception {
+        android.content.SharedPreferences p = prefs();
+        int port = p.getInt("port", 0);
+        if (port == 0) { say("server nunca arrancado"); return; }
+        long t0 = SystemClock.elapsedRealtime();
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", port), 3000);
+            s.setSoTimeout(8000);
+            s.getOutputStream().write((p.getString("token", "") + "\n" + cmd + "\n").getBytes("UTF-8"));
+            s.getOutputStream().flush();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            InputStream in = s.getInputStream();
+            byte[] buf = new byte[4096]; int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            say("srv [" + (SystemClock.elapsedRealtime() - t0) + " ms] " + out.toString("UTF-8").trim());
+        } catch (java.io.IOException e) {
+            say("srv SIN RESPUESTA: " + e);
+        }
     }
 }

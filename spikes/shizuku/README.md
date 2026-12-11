@@ -102,6 +102,14 @@ Datos del equipo: Android 16 (SDK 36), RedMagic NX779J, depuración inalámbrica
 - **S3 parte 1 (cerrar la app): clave persistida OK.** Tras reabrir la app el log dijo "clave cargada de disco".
   Falta ver si conecta sin re-emparejar con Wi-Fi prendido, y el reinicio del teléfono.
 
+### S6 — server tipo B (código escrito y compilado, sin probar)
+`s1-adb` ahora tiene `Server.java` (main que corre con `app_process`, escucha en 127.0.0.1:<puerto aleatorio>, exige
+token, ejecuta `sh -c` y devuelve `code=N` + salida) y 4 botones: 5 arrancar (lo lanza por ADB con
+`nohup setsid app_process … &`), 6 info (uid/pid/uptime), 7 comando por el server, 8 parar. Se mide: latencia del
+comando, si el server sigue vivo al cerrar la sesión ADB, con Wi-Fi apagado/modo avión, con pantalla apagada y
+tras cerrar la app. **Hipótesis sin medir:** que SELinux deje a la app conectar por TCP a un server de uid 2000 y
+que el proceso sobreviva al cierre de la sesión ADB.
+
 ### Límites de esta sesión (no se pudo medir)
 - El `adb` de `/root/android-sdk/platform-tools` es x86-64 y este proot es aarch64: **no corre**. No hay adb
   desde acá. Todo lo que dependa de emparejar, conectar y reiniciar lo tiene que correr el usuario en el
