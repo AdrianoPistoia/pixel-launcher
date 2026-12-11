@@ -110,6 +110,15 @@ comando, si el server sigue vivo al cerrar la sesión ADB, con Wi-Fi apagado/mod
 tras cerrar la app. **Hipótesis sin medir:** que SELinux deje a la app conectar por TCP a un server de uid 2000 y
 que el proceso sobreviva al cierre de la sesión ADB.
 
+### Medido: primer intento del S6 y S3 parcial (2026-12-11, 16:30)
+- **S3 (app reinstalada encima + reabierta):** `connectTls` = true en **197 ms sin volver a emparejar** y el estado dice
+  "clave de disco". Sobrevive a cerrar la app y a reinstalarla encima. Falta el reinicio del teléfono.
+- **S6 falló al arrancar:** botón 5 dio `IOException: Stream closed` y el botón 6 `ECONNREFUSED` en 127.0.0.1:45734 →
+  nada escuchaba en ese puerto: el server no llegó a levantar (o murió). Causa **sin determinar**: pudo ser que el
+  comando no se ejecutó, que `app_process` falló (el log iría a `/data/local/tmp/s6.log`) o que el proceso fue
+  matado al cerrarse la sesión ADB. El "Stream closed" puede ser también solo el fin de stream de la librería.
+  Diagnóstico pendiente: leer `s6.log` y `ps -A | grep s6srv` por el botón 4 (ADB directo).
+
 ### Límites de esta sesión (no se pudo medir)
 - El `adb` de `/root/android-sdk/platform-tools` es x86-64 y este proot es aarch64: **no corre**. No hay adb
   desde acá. Todo lo que dependa de emparejar, conectar y reiniciar lo tiene que correr el usuario en el
