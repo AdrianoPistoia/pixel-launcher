@@ -144,6 +144,20 @@ que el proceso sobreviva al cierre de la sesión ADB.
 - `s1-adb` actualizado (botón 5 usa este método; `sh()` trata `Stream closed` vacío como salida vacía y reintenta
   reconectando; el server loguea inicio y salida).
 
+### Medido: S4 parcial y S6 completo con Wi-Fi (2026-12-11, 17:17 a 18:59)
+- **Supervivencia del server (pid 22194, lanzado ≈17:10):** vivo a las 17:17 y **todavía vivo a las 18:57**
+  (≈1 h 47 min) con: pantalla apagada y encendida, ≈1 h de uso alternativo del teléfono y la app cerrada. Sin Wi-Fi
+  apagado ni reinicio. Batería 71 % → 58 % en ese lapso (no atribuible al server; no se midió su consumo).
+- **Emparejado persistente:** tras ≈1 h 45 min y con la app cerrada, `connectTls` conectó en 102–249 ms sin
+  re-emparejar (build nuevo instalado encima, sin pedir pairing).
+- **SELinux no bloquea:** la app (untrusted_app) conectó por TCP a 127.0.0.1:45734 al server (uid 2000), con token.
+  `__info__` → `uid=2000 pid=10116 uptime_s=33` en **7 ms**; `getprop ro.build.version.sdk` por el server → `36` en
+  **44 ms** (vs. 35–116 ms por ADB directo, que además necesita conexión ADB viva).
+- Lanzamiento por botón 5: **2158 ms** (incluye el `sleep 2` del comando). Con dos servers vivos a la vez
+  (pids 22194 y 10116): conviene que el server verifique si el puerto está ocupado.
+- **Aún sin medir:** server con modo avión / Wi-Fi apagado; reinicio del teléfono (hipótesis: muere);
+  >2 h; qué pasa si Android 16 apaga la depuración inalámbrica sola.
+
 ### Límites de esta sesión (no se pudo medir)
 - El `adb` de `/root/android-sdk/platform-tools` es x86-64 y este proot es aarch64: **no corre**. No hay adb
   desde acá. Todo lo que dependa de emparejar, conectar y reiniciar lo tiene que correr el usuario en el
