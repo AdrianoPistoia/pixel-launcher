@@ -158,6 +158,14 @@ que el proceso sobreviva al cierre de la sesión ADB.
 - **Aún sin medir:** server con modo avión / Wi-Fi apagado; reinicio del teléfono (hipótesis: muere);
   >2 h; qué pasa si Android 16 apaga la depuración inalámbrica sola.
 
+### Medido: modo avión y reinicio (2026-12-11, reportado por el usuario)
+- **Modo avión con el server ya vivo: FUNCIONA.** La app habla con el server (uid 2000) por 127.0.0.1 sin red.
+  Es la ventaja decisiva del camino B sobre el A puro (que sin Wi-Fi no puede ni conectar).
+- **Reinicio del teléfono:** el server **no persiste** (esperado: es un proceso). La **clave sí persiste**
+  (`filesDir`). *Sin detalle:* no se anotó si `connectTls` reconectó sin re-emparejar después del reinicio ni si la
+  depuración inalámbrica volvió sola; el usuario solo confirmó "persistió la clave". Para el relanzamiento tras
+  reinicio hace falta Wi-Fi y depuración inalámbrica activas (ver conclusión del S3 abajo cuando se complete).
+
 ### Límites de esta sesión (no se pudo medir)
 - El `adb` de `/root/android-sdk/platform-tools` es x86-64 y este proot es aarch64: **no corre**. No hay adb
   desde acá. Todo lo que dependa de emparejar, conectar y reiniciar lo tiene que correr el usuario en el
