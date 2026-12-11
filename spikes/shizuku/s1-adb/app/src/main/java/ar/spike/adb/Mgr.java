@@ -17,7 +17,7 @@ import java.security.cert.CertificateFactory;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Date;
 import java.util.Random;
-import sun.security.x509.*;
+import android.sun.security.x509.*;
 
 /** Gestor ADB con clave/certificado persistidos en filesDir (para medir S3: ¿sobrevive el emparejado?). */
 public class Mgr extends AbsAdbConnectionManager {

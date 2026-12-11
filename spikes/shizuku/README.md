@@ -74,9 +74,10 @@ Datos del equipo: Android 16 (SDK 36), RedMagic NX779J, depuración inalámbrica
 ### Hecho en esta sesión
 - `s1-adb/`: proyecto Android descartable (Java, AGP 8.9.1, minSdk 30) con una pantalla: buscar puerto de
   emparejado por NSD, emparejar a 127.0.0.1, conectar con `connectTls`, correr un comando, ver estado. Loguea
-  tiempos en ms. Guarda clave y certificado en `filesDir` para medir S3. **No está compilado ni probado**: puede
-  tener errores de compilación (no hay compilación hecha todavía).
-- Compilar (pendiente de OK del usuario): `/root/launcher/android/gradlew -p /root/launcher/spikes/shizuku/s1-adb assembleDebug`
+  tiempos en ms. Guarda clave y certificado en `filesDir` para medir S3. **Compila** (`assembleDebug` OK, 2026-12-11; hubo que corregir
+  el paquete a `android.sun.security.x509` y activar AndroidX), pero **no está probado** en el teléfono.
+  APK de 17 MB en `/sdcard/Download/s1-adb.apk` para instalar a mano.
+- Compilar: `/root/launcher/android/gradlew -p /root/launcher/spikes/shizuku/s1-adb assembleDebug`
   (reusa el wrapper del launcher; no toca su proyecto).
 
 ### Límites de esta sesión (no se pudo medir)
