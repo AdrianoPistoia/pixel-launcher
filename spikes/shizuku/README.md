@@ -75,16 +75,29 @@ Datos del equipo: Android 16 (SDK 36), RedMagic NX779J, depuración inalámbrica
 - `s1-adb/`: proyecto Android descartable (Java, AGP 8.9.1, minSdk 30) con una pantalla: buscar puerto de
   emparejado por NSD, emparejar a 127.0.0.1, conectar con `connectTls`, correr un comando, ver estado. Loguea
   tiempos en ms. Guarda clave y certificado en `filesDir` para medir S3. **Compila** (`assembleDebug` OK, 2026-12-11; hubo que corregir
-  el paquete a `android.sun.security.x509` y activar AndroidX), pero **no está probado** en el teléfono.
+  el paquete a `android.sun.security.x509` y activar AndroidX), pero probado en el teléfono: ver "Medido".
   APK de 17 MB en `/sdcard/Download/s1-adb.apk` para instalar a mano.
 - Compilar: `/root/launcher/android/gradlew -p /root/launcher/spikes/shizuku/s1-adb assembleDebug`
   (reusa el wrapper del launcher; no toca su proyecto).
+
+### Medido en el teléfono (2026-12-11, RedMagic NX779J, Android 16, app `s1-adb`)
+- **S1 OK:** emparejar con código, `connectTls` y `getprop ro.build.version.sdk` devolvió **36**. Todo desde la app,
+  sin Shizuku ni PC. Wi-Fi: encendido (aún no se probó apagado).
+- Tiempos (una sola corrida, sin repetir): `pair` 117 ms, `connectTls` 119 ms, comando 35 ms.
+- **S2 parcial:** NSD halló el puerto de emparejado (37313) solo. Primera vez 13866 ms (puede ser que el diálogo de
+  vincular estuviera abierto hace poco o tarde en anunciarse: no se separó la causa); segunda vez 9 ms. `connectTls`
+  halló host y puerto de conexión por su cuenta (anduvo sin escribir el puerto).
+- Primer intento sin emparejar: `connectTls` lanzó `AdbPairingRequiredException`, o sea que el `adbd` exige el
+  emparejado y el flujo es el esperado.
+- Ojo con el log de la app: "clave generada nueva" se repite porque el flag es del singleton del proceso; no prueba
+  nada sobre persistencia. S3 se mide cerrando la app (o reiniciando) y viendo si dice "cargada de disco" y si
+  `connectTls` conecta sin volver a emparejar.
 
 ### Límites de esta sesión (no se pudo medir)
 - El `adb` de `/root/android-sdk/platform-tools` es x86-64 y este proot es aarch64: **no corre**. No hay adb
   desde acá. Todo lo que dependa de emparejar, conectar y reiniciar lo tiene que correr el usuario en el
   teléfono con la app de prueba.
-- Sin mediciones todavía: S1 (tiempo de conexión, Wi-Fi apagado), S2 (NSD), S3, S4, S5, S6. Nada de eso es
+- Sin mediciones todavía: S1 con Wi-Fi apagado / modo avión, S3, S4, S5, S6. Nada de eso es
   resultado: son hipótesis.
 
 ### Próximo paso
