@@ -33,9 +33,10 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(0xFF101010);
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setPadding(8, 40, 8, 4);
+        bar.setPadding(8, 8, 8, 8);
         Button burger = new Button(this);
-        burger.setText("☰");
+        burger.setText("☰  MENÚ");
+        burger.setTextSize(16);
         burger.setOnClickListener(v -> menu.show());
         TextView title = new TextView(this);
         title.setText("  S1 ADB · spike");
@@ -53,6 +54,7 @@ public class MainActivity extends Activity {
         logScroll = new ScrollView(this);
         logScroll.addView(log);
         root.addView(logScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        insets(root);
         setContentView(root);
 
         // --- menú (inputs + botones), pantalla completa ---
@@ -62,7 +64,7 @@ public class MainActivity extends Activity {
         cmdE.setText("getprop ro.build.version.sdk");
         LinearLayout m = new LinearLayout(this);
         m.setOrientation(LinearLayout.VERTICAL);
-        m.setPadding(24, 48, 24, 24);
+        m.setPadding(24, 24, 24, 24);
         m.addView(portE); m.addView(codeE);
         m.addView(btn("1. Buscar puerto de emparejado (NSD)", () -> discoverPair(), false));
         m.addView(btn("2. Emparejar (127.0.0.1)", () -> bg(this::pair)));
@@ -81,6 +83,7 @@ public class MainActivity extends Activity {
         m.addView(btn("Cerrar menú", () -> {}));
         ScrollView ms = new ScrollView(this);
         ms.addView(m);
+        insets(ms);
         menu = new android.app.Dialog(this, android.R.style.Theme_Material_Light_NoActionBar_Fullscreen);
         menu.setContentView(ms);
 
@@ -88,6 +91,16 @@ public class MainActivity extends Activity {
         say("Build SDK " + android.os.Build.VERSION.SDK_INT);
         String prev = readTail();
         if (!prev.isEmpty()) say("--- log de la sesión anterior (últimas líneas) ---\n" + prev + "\n--- fin ---");
+    }
+
+    /** Android 16 (targetSdk 36) dibuja bajo las barras del sistema: devolver ese espacio como padding. */
+    private void insets(View v) {
+        v.setOnApplyWindowInsetsListener((x, w) -> {
+            android.graphics.Insets i = w.getInsets(android.view.WindowInsets.Type.systemBars()
+                    | android.view.WindowInsets.Type.ime());
+            x.setPadding(i.left, i.top, i.right, i.bottom);
+            return android.view.WindowInsets.CONSUMED;
+        });
     }
 
     // --- log persistente: sobrevive a un crash/kill del proceso ---
