@@ -119,6 +119,20 @@ que el proceso sobreviva al cierre de la sesión ADB.
   matado al cerrarse la sesión ADB. El "Stream closed" puede ser también solo el fin de stream de la librería.
   Diagnóstico pendiente: leer `s6.log` y `ps -A | grep s6srv` por el botón 4 (ADB directo).
 
+### Medido: S6 (2026-12-11, 17:08) — el server arranca como uid 2000; falla al sobrevivir
+- **Quirk de libadb-android (leído en el código de `AdbStream.read`):** si el remoto cierra el stream sin haber
+  mandado datos, `read` lanza `IOException("Stream closed.")` en vez de devolver -1. Un comando con salida vacía
+  (`grep` sin coincidencias, `cat` de un archivo vacío) parece error. Solución: tratarlo como salida vacía, o
+  agregar `; echo FIN` al comando.
+- Con eso se entiende el log vacío: `/data/local/tmp/s6.log` estaba **vacío** (los `cat`/`ps` fallaban por ese quirk).
+- **Medido:** correr el server en primer plano (`timeout 5 app_process /system/bin ar.spike.adb.Server 45999 x`)
+  imprimió `s6 listo uid=2000 pid=21434`. Es decir, el código del server **funciona y corre como shell (uid 2000)**.
+- **Medido:** lanzado en segundo plano con `nohup setsid … &` (botón 5, el shell termina a los ~36 ms) el server
+  no escucha después (`ECONNREFUSED`) y el log queda vacío → el proceso muere antes de imprimir. Causa probable
+  (hipótesis): lo matan al cerrarse el shell de ADB antes de que arranque la JVM. Se prueba esperando (`sleep`)
+  dentro del mismo comando y con doble fork.
+- `connectTls` reconectó en 117 ms tras cerrar y reabrir la app, sin re-emparejar (S3 parte 1 confirmada de nuevo).
+
 ### Límites de esta sesión (no se pudo medir)
 - El `adb` de `/root/android-sdk/platform-tools` es x86-64 y este proot es aarch64: **no corre**. No hay adb
   desde acá. Todo lo que dependa de emparejar, conectar y reiniciar lo tiene que correr el usuario en el
