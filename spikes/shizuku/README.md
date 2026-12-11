@@ -202,6 +202,22 @@ Para que valga hay que parar los servers viejos (protocolo anterior) y relanzar:
   B) `pm install -S <tamaño> < archivo` por stdin (lo lee el shell, no `system_server`).
 - Hay servers viejos vivos (pids 16821 y otros): conviene `kill` antes de relanzar.
 
+### Medido: pipeline de pruebas desde la sesión de Claude (2026-12-11, 23:10)
+- **Desde el proot (Termux, otra app) se conecta al server S6 por 127.0.0.1 y se corre código como uid 2000**
+  (`tools/s6.py`): sin app, sin ADB, sin botones. Confirma otra vez que SELinux permite TCP loopback a ese server.
+  Lectura del puerto/token con `run-as` (APK debug). Ver `tools/RUNBOOK.md`.
+- **`tools/s5.sh` (paridad S5): 14/14 OK** (tras corregir una expectativa mía: `pm` devuelve 255 al fallar).
+  - `pm install -r <ruta en /sdcard>`: **falla** por SELinux (system_server no lee `fuse`), code 255. **Reproducido también por Shizuku**
+    (`android_shell`): el `install_apk` de hoy (`lib/claude.dart:770`) falla igual con APKs en `/sdcard/Download` en este teléfono.
+  - A) `cp` a `/data/local/tmp` + `pm install -r -d`: **Success**, ≈1,1–1,8 s.
+  - B) `cat <apk> | pm install -r -d -S <tamaño>`: **Success**, ≈1,1 s (una corrida tardó 40 s: outlier sin explicar;
+    `pm install -S <tamaño> < archivo` con redirección falló con «Failed transaction»).
+  - Latencias por el server: `id` 88 ms, `settings get` 97 ms, `pm path` 38 ms, `pm uninstall` 70–137 ms.
+- **S5 conclusión:** paridad funcional con Shizuku en `android_shell` y procesos fantasma; en instalación, el server
+  hace lo mismo y además hay un arreglo (copiar a `/data/local/tmp`) que serviría para el `install_apk` actual.
+- `s1-adb` ahora se controla con `am start --es action …` (pair, connect, start, info, stop, exec, s5, savelog);
+  compilado, **sin probar** (requiere que el usuario instale el APK nuevo).
+
 ### Límites de esta sesión (no se pudo medir)
 - El `adb` de `/root/android-sdk/platform-tools` es x86-64 y este proot es aarch64: **no corre**. No hay adb
   desde acá. Todo lo que dependa de emparejar, conectar y reiniciar lo tiene que correr el usuario en el

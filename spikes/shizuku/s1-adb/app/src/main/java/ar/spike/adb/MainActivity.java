@@ -90,6 +90,7 @@ public class MainActivity extends Activity {
 
         nsd = getSystemService(NsdManager.class);
         say("Build SDK " + android.os.Build.VERSION.SDK_INT);
+        handleAction(getIntent());
         String prev = readTail();
         if (!prev.isEmpty()) say("--- log de la sesión anterior (últimas líneas) ---\n" + prev + "\n--- fin ---");
     }
@@ -118,6 +119,33 @@ public class MainActivity extends Activity {
         if (u == null) throw new java.io.IOException("MediaStore no creó el archivo");
         try (java.io.OutputStream o = getContentResolver().openOutputStream(u)) { o.write(body.getBytes("UTF-8")); }
         say("Log guardado: /sdcard/Download/" + name + " (" + body.length() + " caracteres)");
+    }
+
+    /**
+     * Control sin tocar botones: am start -n ar.spike.adb/.MainActivity --es action <acción> [--es port N --es code C --es cmd "..."]
+     * Acciones: pair (port, code) · connect · start · info · stop · exec (cmd) · s5 (a, b y c) · savelog.
+     * Todo se escribe en filesDir/spike.log entre "ACTION x START" y "ACTION x END" (leer con run-as).
+     */
+    private void handleAction(android.content.Intent i) {
+        final String a = i == null ? null : i.getStringExtra("action");
+        if (a == null) return;
+        final String port = i.getStringExtra("port"), code = i.getStringExtra("code"), cmd = i.getStringExtra("cmd");
+        bg(() -> {
+            say("ACTION " + a + " START");
+            try {
+                switch (a) {
+                    case "pair": pair(Integer.parseInt(port), code); break;
+                    case "connect": connect(); break;
+                    case "start": srvStart(); break;
+                    case "info": srvCall("__info__"); break;
+                    case "stop": srvCall("__quit__"); break;
+                    case "exec": srvCall(cmd); break;
+                    case "s5": s5Shell(); s5Install(); s5Phantom(); break;
+                    case "savelog": saveLog(); break;
+                    default: say("acción desconocida: " + a);
+                }
+            } finally { say("ACTION " + a + " END"); }
+        });
     }
 
     // --- log persistente: sobrevive a un crash/kill del proceso ---
@@ -188,10 +216,14 @@ public class MainActivity extends Activity {
     }
 
     private void pair() throws Exception {
+        pair(Integer.parseInt(portE.getText().toString().trim()), codeE.getText().toString().trim());
+    }
+
+    private void pair(int port, String code) throws Exception {
         Mgr m = Mgr.get(this);
         say("clave " + (m.loadedFromDisk ? "cargada de disco" : "generada nueva"));
         long t0 = SystemClock.elapsedRealtime();
-        boolean ok = m.pair("127.0.0.1", Integer.parseInt(portE.getText().toString().trim()), codeE.getText().toString().trim());
+        boolean ok = m.pair("127.0.0.1", port, code);
         say("pair=" + ok + " en " + (SystemClock.elapsedRealtime() - t0) + " ms");
     }
 
@@ -314,7 +346,7 @@ public class MainActivity extends Activity {
             "cp " + apk + " " + tmp + " && pm install -r " + tmp + "; r=$?; rm -f " + tmp + "; exit $r",
             "pm path ar.spike.adbdummy", "pm uninstall ar.spike.adbdummy",
             // B) por stdin: lo lee el proceso shell, no system_server
-            "pm install -r -S $(stat -c %s " + apk + ") < " + apk,
+            "cat " + apk + " | pm install -r -S $(stat -c %s " + apk + ")",
             "pm path ar.spike.adbdummy", "pm uninstall ar.spike.adbdummy"};
         String[] tag = {"0 directo", "A cp a tmp", "A path", "A desinstalar", "B stdin", "B path", "B desinstalar"};
         for (int k = 0; k < c.length; k++) {
