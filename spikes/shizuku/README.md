@@ -177,6 +177,14 @@ Shizuku) y hay tres botones que corren todo **por el server** (sin sesión ADB):
   Son los mismos valores que ya aplica PERMISO SHIZUKU en TERMINAL (idempotente).
 Para que valga hay que parar los servers viejos (protocolo anterior) y relanzar: botón 8, `kill 22194`, botón 5.
 
+### S5b crasheó la app de prueba (reportado por el usuario) — causa sin determinar
+- Al tocar S5b (`pm install -r` del dummy) la app crasheó. Con `logcat` desde el shell no quedó rastro (buffer
+  rotado, 13477 líneas sin ninguna de `ar.spike`), y el dummy no quedó instalado. No sé si el crash vino del
+  `pm install`, del parseo de la respuesta o de otra cosa: **hipótesis ninguna confirmada**.
+- Se agregó a `s1-adb`: log persistente en `filesDir/spike.log` (cada línea de consola + stack trace de
+  cualquier excepción no atrapada + "S5b → <comando>" antes de cada paso) que se muestra al abrir la app, y la
+  pantalla se rehízo (consola grande, ☰ con inputs y botones).
+
 ### Límites de esta sesión (no se pudo medir)
 - El `adb` de `/root/android-sdk/platform-tools` es x86-64 y este proot es aarch64: **no corre**. No hay adb
   desde acá. Todo lo que dependa de emparejar, conectar y reiniciar lo tiene que correr el usuario en el

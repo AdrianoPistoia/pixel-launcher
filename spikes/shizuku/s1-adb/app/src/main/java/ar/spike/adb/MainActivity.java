@@ -6,6 +6,8 @@ import android.net.nsd.NsdServiceInfo;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.InputType;
+import android.view.View;
+import android.view.ViewGroup;
 import android.widget.*;
 import io.github.muntashirakon.adb.AdbStream;
 import java.io.ByteArrayOutputStream;
@@ -19,42 +21,114 @@ public class MainActivity extends Activity {
     private NsdManager nsd;
     private NsdManager.DiscoveryListener pairL;
 
+    private android.app.Dialog menu;
+    private ScrollView logScroll;
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        installCrashLog();
+        // --- pantalla: barra con ☰ + consola que ocupa casi todo ---
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(24, 48, 24, 24);
-        portE = edit("puerto de EMPAREJADO (o esperá que NSD lo complete)", InputType.TYPE_CLASS_NUMBER);
+        root.setBackgroundColor(0xFF101010);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setPadding(8, 40, 8, 4);
+        Button burger = new Button(this);
+        burger.setText("☰");
+        burger.setOnClickListener(v -> menu.show());
+        TextView title = new TextView(this);
+        title.setText("  S1 ADB · spike");
+        title.setTextColor(0xFFB0FFB0);
+        title.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bar.addView(burger);
+        bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        root.addView(bar);
+        log = new TextView(this);
+        log.setTextIsSelectable(true);
+        log.setTypeface(android.graphics.Typeface.MONOSPACE);
+        log.setTextSize(11);
+        log.setTextColor(0xFFB0FFB0);
+        log.setPadding(12, 8, 12, 8);
+        logScroll = new ScrollView(this);
+        logScroll.addView(log);
+        root.addView(logScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentView(root);
+
+        // --- menú (inputs + botones), pantalla completa ---
+        portE = edit("puerto de EMPAREJADO (o NSD lo completa)", InputType.TYPE_CLASS_NUMBER);
         codeE = edit("código de 6 dígitos", InputType.TYPE_CLASS_NUMBER);
         cmdE = edit("comando", InputType.TYPE_CLASS_TEXT);
         cmdE.setText("getprop ro.build.version.sdk");
-        root.addView(portE); root.addView(codeE);
-        root.addView(btn("1. Buscar puerto de emparejado (NSD)", () -> discoverPair()));
-        root.addView(btn("2. Emparejar (127.0.0.1)", () -> bg(this::pair)));
-        root.addView(btn("3. Conectar (NSD autoconnect)", () -> bg(this::connect)));
-        root.addView(cmdE);
-        root.addView(btn("4. Correr comando", () -> bg(this::run)));
-        root.addView(btn("Estado", () -> bg(this::status)));
-        root.addView(btn("5. S6: arrancar server (por ADB)", () -> bg(this::srvStart)));
-        root.addView(btn("6. S6: consultar server (info)", () -> bg(() -> srvCall("__info__"))));
-        root.addView(btn("7. S6: comando por server", () -> bg(() -> srvCall(cmdE.getText().toString()))));
-        root.addView(btn("S5a: shell {code,out,err}", () -> bg(this::s5Shell)));
-        root.addView(btn("S5b: instalar APK dummy y desinstalar", () -> bg(this::s5Install)));
-        root.addView(btn("S5c: procesos fantasma (get, put, get)", () -> bg(this::s5Phantom)));
-        root.addView(btn("8. S6: parar server", () -> bg(() -> srvCall("__quit__"))));
-        log = new TextView(this);
-        log.setTextIsSelectable(true);
-        ScrollView sv = new ScrollView(this);
-        sv.addView(log);
-        root.addView(sv);
-        setContentView(root);
+        LinearLayout m = new LinearLayout(this);
+        m.setOrientation(LinearLayout.VERTICAL);
+        m.setPadding(24, 48, 24, 24);
+        m.addView(portE); m.addView(codeE);
+        m.addView(btn("1. Buscar puerto de emparejado (NSD)", () -> discoverPair(), false));
+        m.addView(btn("2. Emparejar (127.0.0.1)", () -> bg(this::pair)));
+        m.addView(btn("3. Conectar (NSD autoconnect)", () -> bg(this::connect)));
+        m.addView(cmdE);
+        m.addView(btn("4. Correr comando (ADB)", () -> bg(this::run)));
+        m.addView(btn("Estado", () -> bg(this::status)));
+        m.addView(btn("5. S6: arrancar server (por ADB)", () -> bg(this::srvStart)));
+        m.addView(btn("6. S6: consultar server (info)", () -> bg(() -> srvCall("__info__"))));
+        m.addView(btn("7. S6: comando por server", () -> bg(() -> srvCall(cmdE.getText().toString()))));
+        m.addView(btn("S5a: shell {code,out,err}", () -> bg(this::s5Shell)));
+        m.addView(btn("S5b: instalar APK dummy y desinstalar", () -> bg(this::s5Install)));
+        m.addView(btn("S5c: procesos fantasma (get, put, get)", () -> bg(this::s5Phantom)));
+        m.addView(btn("8. S6: parar server", () -> bg(() -> srvCall("__quit__"))));
+        m.addView(btn("Limpiar consola", () -> log.setText("")));
+        m.addView(btn("Cerrar menú", () -> {}));
+        ScrollView ms = new ScrollView(this);
+        ms.addView(m);
+        menu = new android.app.Dialog(this, android.R.style.Theme_Material_Light_NoActionBar_Fullscreen);
+        menu.setContentView(ms);
+
         nsd = getSystemService(NsdManager.class);
         say("Build SDK " + android.os.Build.VERSION.SDK_INT);
+        String prev = readTail();
+        if (!prev.isEmpty()) say("--- log de la sesión anterior (últimas líneas) ---\n" + prev + "\n--- fin ---");
+    }
+
+    // --- log persistente: sobrevive a un crash/kill del proceso ---
+    private java.io.File logFile() { return new java.io.File(getFilesDir(), "spike.log"); }
+    private void persist(String line) {
+        try (java.io.FileOutputStream o = new java.io.FileOutputStream(logFile(), true)) {
+            o.write((new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date()) + " " + line + "\n")
+                    .getBytes("UTF-8"));
+        } catch (Exception ignored) {}
+    }
+    private String readTail() {
+        try {
+            java.io.File f = logFile();
+            if (!f.exists()) return "";
+            String all = new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8");
+            String[] ls = all.split("\n");
+            StringBuilder sb = new StringBuilder();
+            for (int i = Math.max(0, ls.length - 25); i < ls.length; i++) sb.append(ls[i]).append('\n');
+            if (f.length() > 100_000) f.delete();
+            return sb.toString().trim();
+        } catch (Exception e) { return ""; }
+    }
+    private void installCrashLog() {
+        final Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            persist("CRASH en " + t.getName() + ": " + android.util.Log.getStackTraceString(e));
+            if (old != null) old.uncaughtException(t, e);
+        });
     }
 
     private EditText edit(String hint, int type) { EditText e = new EditText(this); e.setHint(hint); e.setInputType(type); return e; }
-    private Button btn(String t, Runnable r) { Button x = new Button(this); x.setText(t); x.setOnClickListener(v -> r.run()); return x; }
-    private void say(String s) { runOnUiThread(() -> log.append(s + "\n")); }
+    private Button btn(String t, Runnable r) { return btn(t, r, true); }
+    private Button btn(String t, Runnable r, boolean closeMenu) {
+        Button x = new Button(this); x.setText(t);
+        x.setOnClickListener(v -> { if (closeMenu) menu.dismiss(); r.run(); });
+        return x;
+    }
+    private void say(String s) {
+        persist(s);
+        runOnUiThread(() -> { log.append(s + "\n"); logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN)); });
+    }
     private void bg(ThrowingRunnable r) {
         new Thread(() -> { try { r.run(); } catch (Throwable t) { say("ERROR: " + t); } }).start();
     }
@@ -204,6 +278,7 @@ public class MainActivity extends Activity {
     private void s5Install() throws Exception {
         String apk = "/sdcard/Download/s5-dummy.apk";
         for (String c : new String[]{"pm install -r " + apk, "pm path ar.spike.adbdummy", "pm uninstall ar.spike.adbdummy"}) {
+            say("S5b → " + c);
             long t0 = SystemClock.elapsedRealtime();
             String[] r = srvExec(c, 60000);
             say("S5b `" + c + "` [" + (SystemClock.elapsedRealtime() - t0) + " ms] code=" + r[0]
