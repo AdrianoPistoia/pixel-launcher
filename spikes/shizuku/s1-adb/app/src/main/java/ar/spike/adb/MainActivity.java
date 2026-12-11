@@ -142,6 +142,11 @@ public class MainActivity extends Activity {
                     case "exec": srvCall(cmd); break;
                     case "s5": s5Shell(); s5Install(); s5Phantom(); break;
                     case "savelog": saveLog(); break;
+                    case "auto": Auto.run(this, "accion"); break;
+                    case "wifi": say("put adb_wifi_enabled=" + cmd + " -> " + Auto.putSetting(this, "adb_wifi_enabled", Integer.parseInt(cmd))
+                            + " ahora=" + Auto.setting(this, "adb_wifi_enabled")); break;
+                    case "adbusb": say("put adb_enabled=" + cmd + " -> " + Auto.putSetting(this, "adb_enabled", Integer.parseInt(cmd))); break;
+                    case "pairsvc": startForegroundService(new android.content.Intent(this, PairService.class).putExtra("mode", "pair")); break;
                     default: say("acción desconocida: " + a);
                 }
             } finally { say("ACTION " + a + " END"); }
