@@ -79,6 +79,7 @@ public class MainActivity extends Activity {
         m.addView(btn("S5b: instalar APK dummy y desinstalar", () -> bg(this::s5Install)));
         m.addView(btn("S5c: procesos fantasma (get, put, get)", () -> bg(this::s5Phantom)));
         m.addView(btn("8. S6: parar server", () -> bg(() -> srvCall("__quit__"))));
+        m.addView(btn("Guardar log en Descargas", () -> bg(this::saveLog)));
         m.addView(btn("Limpiar consola", () -> log.setText("")));
         m.addView(btn("Cerrar menú", () -> {}));
         ScrollView ms = new ScrollView(this);
@@ -103,6 +104,22 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Guarda todo el log persistido en Descargas (MediaStore: no pide permisos). */
+    private void saveLog() throws Exception {
+        String body = "s1-adb log · " + new java.util.Date() + " · SDK " + android.os.Build.VERSION.SDK_INT + "\n\n";
+        java.io.File f = logFile();
+        if (f.exists()) body += new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8");
+        String name = "s1-adb-log-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss").format(new java.util.Date()) + ".txt";
+        android.content.ContentValues v = new android.content.ContentValues();
+        v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+        v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+        v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/");
+        android.net.Uri u = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+        if (u == null) throw new java.io.IOException("MediaStore no creó el archivo");
+        try (java.io.OutputStream o = getContentResolver().openOutputStream(u)) { o.write(body.getBytes("UTF-8")); }
+        say("Log guardado: /sdcard/Download/" + name + " (" + body.length() + " caracteres)");
+    }
+
     // --- log persistente: sobrevive a un crash/kill del proceso ---
     private java.io.File logFile() { return new java.io.File(getFilesDir(), "spike.log"); }
     private void persist(String line) {
@@ -119,7 +136,7 @@ public class MainActivity extends Activity {
             String[] ls = all.split("\n");
             StringBuilder sb = new StringBuilder();
             for (int i = Math.max(0, ls.length - 25); i < ls.length; i++) sb.append(ls[i]).append('\n');
-            if (f.length() > 100_000) f.delete();
+            if (f.length() > 400_000) f.delete();
             return sb.toString().trim();
         } catch (Exception e) { return ""; }
     }
@@ -289,14 +306,31 @@ public class MainActivity extends Activity {
     }
 
     private void s5Install() throws Exception {
-        String apk = "/sdcard/Download/s5-dummy.apk";
-        for (String c : new String[]{"pm install -r " + apk, "pm path ar.spike.adbdummy", "pm uninstall ar.spike.adbdummy"}) {
-            say("S5b → " + c);
+        String apk = "/sdcard/Download/s5-dummy.apk", tmp = "/data/local/tmp/s5-dummy.apk";
+        String[] c = {
+            // 0) como hoy: ruta directa en /sdcard (system_server tiene que leer el archivo)
+            "pm install -r " + apk,
+            // A) copiar a /data/local/tmp (lo sugiere el propio error) y instalar desde ahí
+            "cp " + apk + " " + tmp + " && pm install -r " + tmp + "; r=$?; rm -f " + tmp + "; exit $r",
+            "pm path ar.spike.adbdummy", "pm uninstall ar.spike.adbdummy",
+            // B) por stdin: lo lee el proceso shell, no system_server
+            "pm install -r -S $(stat -c %s " + apk + ") < " + apk,
+            "pm path ar.spike.adbdummy", "pm uninstall ar.spike.adbdummy"};
+        String[] tag = {"0 directo", "A cp a tmp", "A path", "A desinstalar", "B stdin", "B path", "B desinstalar"};
+        for (int k = 0; k < c.length; k++) {
+            say("S5b[" + tag[k] + "] → " + c[k]);
             long t0 = SystemClock.elapsedRealtime();
-            String[] r = srvExec(c, 60000);
-            say("S5b `" + c + "` [" + (SystemClock.elapsedRealtime() - t0) + " ms] code=" + r[0]
-                    + " out=" + r[1].trim() + " err=" + r[2].trim());
+            String[] r = srvExec(c[k], 60000);
+            say("S5b[" + tag[k] + "] [" + (SystemClock.elapsedRealtime() - t0) + " ms] code=" + r[0]
+                    + " out=" + r[1].trim() + " err=" + firstLines(r[2], 3));
         }
+    }
+
+    private static String firstLines(String s, int n) {
+        String[] l = s.trim().split("\n");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(n, l.length); i++) sb.append(l[i]).append(" | ");
+        return sb.toString();
     }
 
     private void s5Phantom() throws Exception {

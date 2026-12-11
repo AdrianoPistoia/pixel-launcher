@@ -185,6 +185,23 @@ Para que valga hay que parar los servers viejos (protocolo anterior) y relanzar:
   cualquier excepción no atrapada + "S5b → <comando>" antes de cada paso) que se muestra al abrir la app, y la
   pantalla se rehízo (consola grande, ☰ con inputs y botones).
 
+### Medido: S5 por el server (2026-12-11, 20:03, capturas del usuario)
+- **S5a paridad de `shell()`: OK.** `id` → `uid=2000(shell) … context=u:r:shell:s0` en 24 ms, code=0; `ls /no/existe` → code=1,
+  out vacío, err `No such file or directory` (31 ms): code/out/err **separados** como el `{code,out,err}` de Shizuku;
+  `settings get global adb_wifi_enabled` → `1` (58 ms). `__info__` 5 ms.
+- **S5c procesos fantasma: OK.** `settings get … phantom_procs` = `false` y `device_config get … max_phantom_processes`
+  = `2147483647` ya **antes** del put (el usuario los tenía aplicados); `put` de ambos code=0; se releen igual.
+- **S5b instalar APK: FALLÓ con `pm install -r /sdcard/Download/s5-dummy.apk` (code=255).** Causa **medida**: denegación de
+  SELinux, `system_server` no puede leer el archivo en `/sdcard` (contexto `fuse`): «Consider using a file under
+  /data/local/tmp/». `pm path` code=1 (no quedó instalado), `pm uninstall` → `DELETE_FAILED_INTERNAL_ERROR` (esperado).
+  El crash de la app visto antes **no se reprodujo** con el build actual (S5a/b/c corrieron enteros); causa del crash
+  anterior: sin determinar (hipótesis: respuesta de un server viejo, con el protocolo anterior, parseada por el cliente nuevo).
+- Ojo: el `install_apk` de hoy usa el mismo `pm install -r -d <ruta>` (`lib/claude.dart:770`). No se probó si hoy
+  falla igual con Shizuku en este teléfono; si falla, el arreglo sirve para ambos.
+- Siguiente (compilado, sin probar): S5b prueba 0) directo, A) copiar a `/data/local/tmp` e instalar desde ahí,
+  B) `pm install -S <tamaño> < archivo` por stdin (lo lee el shell, no `system_server`).
+- Hay servers viejos vivos (pids 16821 y otros): conviene `kill` antes de relanzar.
+
 ### Límites de esta sesión (no se pudo medir)
 - El `adb` de `/root/android-sdk/platform-tools` es x86-64 y este proot es aarch64: **no corre**. No hay adb
   desde acá. Todo lo que dependa de emparejar, conectar y reiniciar lo tiene que correr el usuario en el
