@@ -229,3 +229,80 @@ Para que valga hay que parar los servers viejos (protocolo anterior) y relanzar:
 1. El usuario da OK para compilar `s1-adb` e instalarlo a mano.
 2. Probar en el teléfono: botones 1→4; anotar `pair`, `connectTls`, ms, y repetir con Wi-Fi apagado y tras reiniciar.
 3. Con esos números decidir A vs B (ver "Decisión provisoria", sin cambios).
+
+## Sin código de emparejado (investigación 2026-12-11)
+
+Pregunta: ¿cómo evitar el ir y venir Ajustes ↔ app del código de 6 dígitos, o conseguir uid 2000 sin depuración inalámbrica?
+Marcas: **MEDIDA** (corrí algo en este teléfono), **VERIFICADA EN FUENTE** (leí el código/doc), **HIPÓTESIS**, **DESCARTADA**.
+
+### 1. Asistir el emparejado — notificación con RemoteInput (Shizuku)
+- **VERIFICADA EN FUENTE:** `AdbPairingService.kt` de Shizuku (master) crea el canal `adb_pairing`, busca `_adb-tls-pairing._tcp`
+  con `AdbMdns`, y al hallar el puerto publica una notificación con `RemoteInput` (`paring_code`) y `PendingIntent.getForegroundService`
+  (`FLAG_MUTABLE`). Al responder, empareja contra el puerto descubierto. Con eso el usuario **no sale del diálogo de Ajustes**:
+  abre "Vincular con código", baja la barra y escribe el código en la notificación. Sigue habiendo que mirar el código y escribirlo,
+  pero no hay que volver a la app. La app lleva al usuario a Ajustes con
+  `Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS` + extra `:settings:fragment_args_key=toggle_adb_wireless`
+  (`AdbPairingTutorialActivity.kt`). Doc de usuario: <https://shizuku.rikka.app/guide/setup/>. Problemas conocidos (según el manual
+  y reportes): ColorOS "monitoreo de permisos", MIUI estilo de notificación, y GrapheneOS donde la notificación queda en "buscando".
+- **MEDIDA:** ese intent abre Ajustes en Opciones de programador (aparece "Depuración inalámbrica" en pantalla) en este equipo;
+  **no** abre el diálogo de código (es un diálogo interno del fragmento, no hay intent para él; no hay actividad dedicada:
+  `dumpsys package com.android.settings` solo lista el tile `DevelopmentTiles$WirelessDebugging`).
+- **Implementado, compilado, SIN PROBAR:** `PairService` en `s1-adb` (acción `pairsvc`): NSD → notificación con RemoteInput →
+  `pair` → `Auto.run` (relanza el server). Falta que el usuario lo pruebe (ver "Pruebas pendientes").
+- Accessibility/overlay para leer el código: **DESCARTADA como camino principal** (hipótesis de fragilidad, no medida): depende del árbol de
+  vistas de Ajustes de cada fabricante, exige habilitar un servicio de accesibilidad (en Android 13+ las apps instaladas fuera de tienda
+  tienen "configuración restringida") y CLAUDE.md ya la descartó como fuente de shell; aquí solo leería texto, pero cuesta más que la notificación.
+- QR (`cmd adb is-wifi-qr-supported` → **MEDIDA: true**): el teléfono escanea un QR con la cámara, el cliente elige la clave. Con un solo
+  teléfono no hay dónde mostrar el QR mientras se escanea: **DESCARTADA** (salvo con segunda pantalla).
+- LADB / modo pantalla dividida: **VERIFICADA EN FUENTE solo de forma indirecta** (guía de terceros, no se leyó el repo de LADB): el
+  patrón es app + Ajustes en pantalla dividida, escribiendo el código en la app. Es la otra forma de evitar el ir y venir; no se probó.
+
+### 2. Alternativas a la depuración inalámbrica con uid 2000
+- **ADB TCP clásico (puerto 5555):** **MEDIDA:** `setprop service.adb.tcp.port 5555` desde el shell (uid 2000) **falla** ("Failed to set
+  property", SELinux). Solo lo habilita `adbd` cuando recibe `adb tcpip 5555` por un canal ya autorizado (USB o inalámbrico).
+  Es decir: necesita un emparejado/USB previo igualmente. No evita nada. En este equipo `service.adb.tcp.port` está vacío.
+- **USB / OTG:** **HIPÓTESIS** (no medida). Un cliente ADB en el teléfono necesita ser *host* USB de otro dispositivo; para hablarle al
+  `adbd` de *este* teléfono hace falta un segundo dispositivo o un cable que lo cierre en lazo, y aun así el diálogo "¿Permitir depuración
+  USB?" (tocar OK, sin código) se mostraría una vez. No sirve para un launcher de un solo teléfono.
+- **Termux + `adb` de Debian:** **HIPÓTESIS**: `apt-cache policy adb` → candidato `1:34.0.5-12` (arm64, Debian trixie), así que existe e
+  instalaría. Pero `adb pair` pide el mismo código: no quita el emparejado, solo cambia quién es el cliente. Ventaja marginal: ya
+  tendría un `adb` real en el proot (hoy el del SDK es x86-64 y no corre). No probado.
+- **ADB sobre Ethernet / otras interfaces:** **HIPÓTESIS sin fuente**: no encontré documentación; no lo afirmo.
+- **Android 16 / ADB Wi-Fi 2.0 (Android 17):** **fuente secundaria** (prensa, no la doc de Google):
+  [Android Authority](https://www.androidauthority.com/android-17-adb-wi-fi-2-0-3678411/),
+  [AndroidLab](https://androidlab.it/en/adb-wifi-2-android-17-wireless-debugging/). Dicen: se reescribió el stack (adb server, adbd, Android
+  Studio, mDNS), la depuración inalámbrica se apaga en redes no confiables y vuelve en las confiables, hay auto-conexión; **el emparejado
+  con código o QR sigue siendo obligatorio**. Requiere Android 17 y platform-tools 37; este teléfono es Android 16: no aplica todavía.
+  Relevante para S4: confirma que el toggle puede apagarse por red no confiable (en Android 16 ya hay un `wifiAP bssid` en el keystore, ver 3).
+
+### 3. Emparejado de una sola vez y robusto
+- **MEDIDA:** `dumpsys adb` (como shell) muestra el keystore de claves confiables: la de Shizuku, dos del spike (`pixel-launcher-spike`,
+  una por reinstalación/borrado de datos, ambas con `lastConnection`), la de la PC, y `<wifiAP bssid="…"/>`: **la autorización de
+  depuración inalámbrica está atada al BSSID del AP** (el nombre de red no aparece). *Inferencia, no medida:* cambiar de router/AP
+  puede exigir reautorizar; falta medir con otra red.
+- **MEDIDA:** apagar y prender `adb_wifi_enabled` (0 → 1) **desde el server uid 2000** funciona (`settings put global`, lee 0 y luego 1).
+  Eso confirma que con WRITE_SECURE_SETTINGS (mismos permisos efectivos para `Settings.Global.putInt`) el reencendido es posible.
+  Reconectar después con la app: **pendiente** (la app instalada es vieja, no entiende `--es action`).
+- **MEDIDA:** `pm grant ar.spike.adb WRITE_SECURE_SETTINGS` con la app vieja **no hizo nada** (el permiso no estaba declarado en el
+  manifest; `pm grant` falló en silencio). La app nueva lo declara.
+- Pendiente (necesita al usuario): "Olvidar" la autorización en Ajustes y ver que se pida código; cambiar de Wi-Fi; si el toggle se apaga solo.
+
+### 4. Relanzar el server tras reinicio sin código
+- **Implementado, compilado, SIN PROBAR:** `BootReceiver` (BOOT_COMPLETED) → `PairService mode=auto` (FGS `specialUse`) → `Auto.run`:
+  mira si el server vive; si no, `Settings.Global.putInt(adb_wifi_enabled,1)` si estaba en 0, reintenta `connectTls` cada 3 s hasta 2 min
+  y relanza con el comando medido. Loguea cada paso en `filesDir/spike.log` con milisegundos (`AUTO[boot] …`).
+  Riesgos a medir: que Android no entregue BOOT_COMPLETED a una app nunca abierta tras reinstalar (stopped state: hay que abrirla una vez),
+  que el FGS desde boot sea rechazado, que `adb_wifi_enabled` vuelva a 0 en el arranque, que no haya Wi-Fi aún, y la clave persistida tras reinicio.
+- También hay acciones `auto`, `wifi` (cmd 0/1) y `adbusb` para probar sin reiniciar.
+
+### 5. Otras vías a uid 2000 (verificadas por existencia)
+- **DESCARTADA:** permisos por `pm grant` no dan `pm install` de terceros ni `device_config` ni shell (ya en el camino C). WRITE_SECURE_SETTINGS
+  sí alcanza para `adb_wifi_enabled`, `adb_enabled`, `development_settings_enabled` y la línea de `settings put … phantom_procs`, pero **no**
+  para `device_config put … max_phantom_processes` (otra API, necesita `WRITE_DEVICE_CONFIG`, permiso de firma/privilegiado: *no medido aquí*).
+- Cobertura por alternativa: server tipo B (medido) cubre `android_shell`, procesos fantasma e instalar APK (S5, 14/14); WRITE_SECURE_SETTINGS
+  solo cubre `settings put`; ninguna otra vía sin `adbd` da shell.
+
+### Pruebas pendientes con el APK nuevo (`/sdcard/Download/s1-adb.apk`, ya compilado)
+Instalar encima (sin desinstalar, para conservar la clave); abrir la app una vez; luego yo hago `pm grant … WRITE_SECURE_SETTINGS` y
+`POST_NOTIFICATIONS`, y pruebo: `wifi 0`/`wifi 1` + `connect`; `auto` con el server matado; `pairsvc` (con "Olvidar" previo, el usuario
+escribe el código en la notificación); y un reinicio para el boot.
