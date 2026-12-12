@@ -24,7 +24,8 @@ class RingDial {
   Duration? _t;
 
   double _angleOf(double x, double y) => atan2(y - center.y, x - center.x);
-  bool _inside(double x, double y) => (x - center.x) * (x - center.x) + (y - center.y) * (y - center.y) < deadZone * deadZone;
+  bool _inside(double x, double y) =>
+      (x - center.x) * (x - center.x) + (y - center.y) * (y - center.y) < deadZone * deadZone;
 
   void start(double x, double y, [Duration? t]) {
     pos = 0;

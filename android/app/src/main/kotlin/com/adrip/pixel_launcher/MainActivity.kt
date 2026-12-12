@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.speech.tts.TextToSpeech
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -27,8 +28,38 @@ import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
 import rikka.shizuku.Shizuku
 import java.io.File
+import java.util.Locale
 
 class MainActivity : FlutterActivity() {
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var ttsRate = 1f
+    private var ttsQueued: String? = null // lo pedido mientras el motor arrancaba
+
+    private fun ttsSpeak(text: String, speed: Float = 1f) {
+        ttsRate = speed
+        tts?.setSpeechRate(speed)
+        val t = tts
+        if (t == null) {
+            ttsQueued = text
+            tts = TextToSpeech(applicationContext) { status ->
+                ttsReady = status == TextToSpeech.SUCCESS
+                if (ttsReady) {
+                    val l = Locale("es", "AR")
+                    if (tts?.isLanguageAvailable(l)?.let { it < TextToSpeech.LANG_AVAILABLE } != false) tts?.language = Locale("es")
+                    else tts?.language = l
+                    tts?.setSpeechRate(ttsRate)
+                    ttsQueued?.let { tts?.speak(it, TextToSpeech.QUEUE_FLUSH, null, "pixel") }
+                }
+                ttsQueued = null
+            }
+        } else if (ttsReady) {
+            t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pixel")
+        } else {
+            ttsQueued = text
+        }
+    }
+
     private var pending: MethodChannel.Result? = null // un selector o pedido de borrado a la vez
     private val host by lazy { AppWidgetHost(applicationContext, 1024) }
     private var widgetId = 0 // el widget que se está eligiendo
@@ -75,6 +106,16 @@ class MainActivity : FlutterActivity() {
         )
         MethodChannel(engine.dartExecutor.binaryMessenger, "pixel_launcher").setMethodCallHandler { call, result ->
             when (call.method) {
+                "ttsSpeak" -> { ttsSpeak(call.argument<String>("text") ?: "", (call.argument<Double>("speed") ?: 1.0).toFloat()); result.success(null) }
+                "ttsStop" -> { tts?.stop(); ttsQueued = null; SherpaTts.stop(); result.success(null) }
+                "ttsModels" -> result.success(SherpaTts.models(this))
+                // Habla con un modelo neuronal; responde al terminar con las métricas (o {error}).
+                "ttsSherpa" -> {
+                    val text = call.argument<String>("text") ?: ""
+                    SherpaTts.speak(this, call.argument<String>("model") ?: "", text, (call.argument<Double>("speed") ?: 1.0).toFloat()) { m ->
+                        runOnUiThread { result.success(m) }
+                    }
+                }
                 // Selector de imágenes del sistema (sin permisos). Devuelve [{path, uri}]: path es una copia
                 // propia para mostrarla, uri la original (para poder borrarla del teléfono).
                 "pickImages" -> {
@@ -206,12 +247,29 @@ class MainActivity : FlutterActivity() {
                             .map { mapOf("pkg" to it.activityInfo.packageName, "label" to it.loadLabel(packageManager).toString()) },
                     )
                 }
+                // Apps que abren una extensión (sin archivo real): [{pkg, label}]
+                "appsForExt" -> {
+                    val ext = call.argument<String>("ext")!!
+                    result.success(appsViewing(ext))
+                }
+                // Instalador de paquetes del sistema (nunca Termux). null = no se pudo saber
+                "installerPkg" -> {
+                    val l = appsViewing("apk").map { it["pkg"]!! }
+                    result.success(l.firstOrNull { it.contains("packageinstaller") } ?: l.firstOrNull())
+                }
                 // Abre un archivo (copia en el caché del launcher) con [pkg], o con lo que elija el sistema. null = ok
                 "openFile" -> result.success(
                     runCatching {
                         val i = viewIntent(call.argument<String>("path")!!)
                         call.argument<String>("pkg")?.let { i.setPackage(it) }
                         startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        null
+                    }.getOrElse { it.message ?: "no se pudo abrir" },
+                )
+                // Abre la app Descargas (por si no hay Shizuku para lanzar el instalador). null = ok
+                "openDownloads" -> result.success(
+                    runCatching {
+                        startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         null
                     }.getOrElse { it.message ?: "no se pudo abrir" },
                 )
@@ -342,6 +400,15 @@ class MainActivity : FlutterActivity() {
         }.start()
     }
 
+    private fun appsViewing(ext: String): List<Map<String, String>> {
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.lowercase()) ?: "*/*"
+        val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://$packageName.files/x.$ext"), mime)
+        return packageManager.queryIntentActivities(i, 0)
+            .distinctBy { it.activityInfo.packageName }
+            .filter { !(ext == "apk" && it.activityInfo.packageName.startsWith("com.termux")) }
+            .map { mapOf("pkg" to it.activityInfo.packageName, "label" to it.loadLabel(packageManager).toString()) }
+    }
+
     private fun viewIntent(path: String): Intent {
         val f = File(path)
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "*/*"
@@ -363,6 +430,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         Shizuku.removeRequestPermissionResultListener(shizukuListener)
+        tts?.shutdown()
         super.onDestroy()
     }
 

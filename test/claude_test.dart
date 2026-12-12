@@ -97,6 +97,42 @@ void main() {
     expect(tool('Cosa', {'x': 1}).$2, '~ Cosa'); // tool desconocida: como antes
   });
 
+  test('chat: un cp de APK a /sdcard deja un recuadro para instalar, solo el último por ruta', () {
+    Map use(String id, String cmd) => {
+      'type': 'assistant',
+      'message': {
+        'content': [
+          {
+            'type': 'tool_use',
+            'id': id,
+            'name': 'Bash',
+            'input': {'command': cmd},
+          },
+        ],
+      },
+    };
+    Map res(String id, {bool err = false}) => {
+      'type': 'user',
+      'message': {
+        'content': [
+          {'type': 'tool_result', 'tool_use_id': id, 'content': 'ok', 'is_error': err},
+        ],
+      },
+    };
+    const cp = 'cp build/app.apk /sdcard/Download/app.apk';
+    final lines = chatLines([
+      use('a', cp),
+      res('a'),
+      use('b', cp),
+      res('b'),
+      use('c', 'cp x /sdcard/Download/y.apk'),
+      res('c', err: true),
+    ], cwd);
+    final apks = lines.where((l) => l.$1 == Msg.apk).toList();
+    expect(apks.length, 1);
+    expect(apks.single.$2, '/sdcard/Download/app.apk');
+  });
+
   test('chat: tool en una línea relativa, errores cortos, pensamientos no', () {
     final ev = {
       'type': 'assistant',

@@ -123,7 +123,10 @@ class SessionProjects extends ChangeNotifier {
     if (ref.isEmpty) return null;
     final direct = byId(ref);
     if (direct != null) return direct;
-    final parts = [for (final s in ref.split('/')) if (s.trim().isNotEmpty) s.trim().toLowerCase()];
+    final parts = [
+      for (final s in ref.split('/'))
+        if (s.trim().isNotEmpty) s.trim().toLowerCase(),
+    ];
     Map<String, dynamic>? cur;
     for (final part in parts) {
       cur = children(cur?['id'] as String?).where((c) => '${c['name']}'.toLowerCase() == part).firstOrNull;

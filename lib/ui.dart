@@ -198,10 +198,7 @@ class _PixelTileState extends State<PixelTile> with SingleTickerProviderStateMix
           animation: beat,
           builder: (context, child) => Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: Px.box(
-              active: on,
-              edge: widget.pulse ? Color.lerp(Px.dim, Px.accent, beat.value) : null,
-            ),
+            decoration: Px.box(active: on, edge: widget.pulse ? Color.lerp(Px.dim, Px.accent, beat.value) : null),
             child: child,
           ),
           // los PixelGlyph toman este color: se invierten junto con el tile
@@ -342,6 +339,7 @@ void showPixelMenu(BuildContext context, String title, List<(String, VoidCallbac
           child: PixelTile(
             autofocus: i == 0,
             label: label,
+            maxLines: null, // las opciones largas se parten en renglones en vez de cortarse
             onTap: () {
               Navigator.pop(ctx);
               action();

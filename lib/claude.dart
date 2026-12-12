@@ -11,6 +11,7 @@ import 'apps.dart';
 import 'pad.dart';
 import 'projects.dart';
 import 'tabs.dart';
+import 'tts.dart';
 import 'ui.dart';
 
 // Claude Code en el teléfono (docs/terminal.md): cliente del puente de Termux, servidor MCP del
@@ -156,8 +157,21 @@ String? usageReset(Map info, DateTime now) {
 
 /// Conexión con `bridge.js`: NDJSON por TCP. Las sesiones y sus eventos viven acá y no en la
 /// pestaña, porque PageView destruye las páginas que no se ven.
+class QueuedMsg {
+  QueuedMsg(this.cwd, this.text, this.files, this.voice);
+  final String cwd, text;
+  final List<Attachment> files;
+  final bool voice;
+}
+
 class Bridge extends ChangeNotifier {
   Bridge() {
+    _allowPrefs.getBool('auto_send_queue').then((v) {
+      if (v != null) {
+        autoSendQueue = v;
+        notifyListeners();
+      }
+    });
     // con un turno en curso, servicio en primer plano: si Android mata al launcher, el MCP (permisos) muere
     var alive = false;
     addListener(() {
@@ -172,6 +186,22 @@ class Bridge extends ChangeNotifier {
   List<Map<String, dynamic>> sessions = [];
   final events = <String, List<Map<String, dynamic>>>{}; // id → eventos de stream-json
   final busy = <String>{}; // sesiones con un turno en curso
+  /// Mensajes en cola por sesión: se mandan de verdad cuando termina el turno en curso (si el envío
+  /// automático está activo) y mientras tanto se pueden quitar.
+  final queue = <String, List<QueuedMsg>>{};
+  bool autoSendQueue = true; // ajuste global (engranaje de TERMINAL)
+  bool _queueHold = false; // mirando la cola: no sale nada hasta cerrarla
+  bool get queueHold => _queueHold;
+  set queueHold(bool v) {
+    if (_queueHold == v) return;
+    _queueHold = v;
+    // al soltar, lo que quedó esperando (y ya no tiene un turno delante) sale
+    if (!v && autoSendQueue) queue.keys.toList().forEach(sendNext);
+    notifyListeners();
+  }
+
+  final voiceIds =
+      <String>{}; // sesiones cuyo último mensaje se mandó con voz: al terminar el turno se lee la respuesta
   final live = <String, String>{}; // texto de la respuesta que Claude está escribiendo ahora (stream), por sesión
   final usage =
       <String, Map<String, dynamic>>{}; // última ventana de uso por nombre (five_hour, seven_day…), ver usageWindows
@@ -286,7 +316,12 @@ class Bridge extends ChangeNotifier {
           final now = DateTime.now().millisecondsSinceEpoch;
           usageWindows(ev['rate_limit_info'] as Map).forEach((k, v) => usage[k] = v..['seen'] = now);
         }
-        if (ev['type'] == 'result') busy.remove(id);
+        if (ev['type'] == 'result') {
+          busy.remove(id);
+          if (voiceIds.contains(id) && ev['is_error'] != true) tts.speak(lastReply(events[id]!));
+          // un turno cortado a mano (DETENER) no dispara el siguiente de la cola
+          if (autoSendQueue && ev['is_error'] != true) Future.microtask(() => sendNext(id));
+        }
         if (ev['type'] == 'system' && ev['subtype'] == 'init') {
           busy.add(id);
           commands = commandsFrom(ev); // para el selector "/" del mensaje
@@ -305,6 +340,8 @@ class Bridge extends ChangeNotifier {
         }
       case 'file':
         _files.remove(m['req'])?.complete(m);
+      case 'git':
+        _git.remove(m['req'])?.complete(m);
       case 'error':
         final msg = m['message'] as String?;
         // un puente viejo no conoce 'hello': es de una versión anterior del launcher
@@ -352,6 +389,9 @@ class Bridge extends ChangeNotifier {
 
   void refreshSessions() => _send({'op': 'sessions'});
 
+  /// Pone el título de la sesión; vacío = vuelve al que arma Claude solo.
+  void rename(String id, String title) => _send({'op': 'rename', 'id': id, 'title': title});
+
   /// Se suscribe una vez por conexión: el puente reenvía la historia y después lo nuevo.
   void open(String id, String cwd) {
     if (_open.containsKey(id)) return;
@@ -363,11 +403,61 @@ class Bridge extends ChangeNotifier {
   /// Adjuntos pendientes por sesión (los elige ADJUNTAR en el mensaje; el puente los guarda en Debian).
   final drafts = <String, List<Attachment>>{};
 
-  void send(String id, String cwd, String text, {List<Attachment> files = const []}) {
+  /// Deja un mensaje en cola; si la sesión está libre, se manda enseguida.
+  void enqueue(String id, String cwd, String text, {List<Attachment> files = const [], bool voice = false}) {
+    if (!busy.contains(id)) return send(id, cwd, text, files: files, voice: voice);
+    (queue[id] ??= []).add(QueuedMsg(cwd, text, files, voice));
+    notifyListeners();
+  }
+
+  void unqueue(String id, QueuedMsg m) {
+    queue[id]?.remove(m);
+    for (final f in m.files) {
+      File(f.path).delete().ignore();
+    }
+    notifyListeners();
+  }
+
+  /// Manda el primero de la cola si la sesión está libre.
+  void sendNext(String id, {bool force = false}) {
+    if (busy.contains(id) || (queueHold && !force)) return;
+    final m = queue[id]?.firstOrNull;
+    if (m == null) return;
+    queue[id]!.remove(m);
+    send(id, m.cwd, m.text, files: m.files, voice: m.voice);
+  }
+
+  Future<void> setAutoSendQueue(bool v) async {
+    autoSendQueue = v;
+    notifyListeners();
+    await _allowPrefs.setBool('auto_send_queue', v);
+    if (v) queue.keys.toList().forEach(sendNext);
+  }
+
+  final _git = <String, Completer<Map>>{};
+
+  /// Rama, estado e historial del repo de [cwd] (lo corre el puente en Debian): {branch, status, log}.
+  Future<Map> gitInfo(String cwd) async {
+    if (!connected) throw 'El puente no está conectado.';
+    final req = uuid4();
+    final c = _git[req] = Completer<Map>();
+    _send({'op': 'git', 'req': req, 'cwd': cwd});
+    final r = await c.future.timeout(const Duration(seconds: 20), onTimeout: () => {'error': 'no respondió'});
+    _git.remove(req);
+    if (r['error'] != null) throw '${r['error']}';
+    return r;
+  }
+
+  void send(String id, String cwd, String text, {List<Attachment> files = const [], bool voice = false}) {
     if (busy.contains(id)) return; // un turno a la vez: mientras responde no se manda otro mensaje
     startMcp(); // sin él, claude arranca sin `approve` y no puede usar ninguna tool
     approvedTurn.remove(id);
     busy.add(id);
+    if (voice) {
+      voiceIds.add(id);
+    } else {
+      voiceIds.remove(id);
+    }
     // claude no repite los mensajes del usuario: lo mostramos ya (la historia lo trae al reconectar)
     (events[id] ??= []).add({
       'type': 'user',
@@ -381,6 +471,7 @@ class Bridge extends ChangeNotifier {
       'id': id,
       'cwd': cwd,
       'text': text,
+      if (voice) 'voice': true, // el puente agrega la consigna de respuestas cortas
       if (files.isNotEmpty)
         'files': [
           for (final f in files) {'name': f.name, 'data': base64Encode(File(f.path).readAsBytesSync())},
@@ -401,6 +492,7 @@ class Bridge extends ChangeNotifier {
     events.remove(id);
     _open.remove(id);
     busy.remove(id);
+    queue.remove(id);
     sessions = [
       for (final s in sessions)
         if (s['id'] != id) s,
@@ -430,7 +522,14 @@ String bareTool(String tool) => tool.startsWith('mcp__launcher__') ? tool.substr
 
 const _free = {
   'Read', 'Glob', 'Grep', 'LS', 'WebFetch', 'WebSearch', 'TodoWrite', 'Task', 'NotebookRead', //
-  'BashOutput', 'apps', 'launch_app', 'tabs_get', 'projects_get', 'project_new', 'project_move', 'session_move', // organizar la lista no destruye nada
+  'BashOutput',
+  'apps',
+  'launch_app',
+  'tabs_get',
+  'projects_get',
+  'project_new',
+  'project_move',
+  'session_move', // organizar la lista no destruye nada
   // ExitPlanMode no: el plan se muestra y se aprueba (_approve)
 };
 final _shellRead = RegExp(r'^\s*(settings\s+(get|list)|dumpsys|pm\s+(list|path)|getprop|cmd\s+package\s+list)\b');

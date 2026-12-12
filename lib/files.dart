@@ -45,13 +45,31 @@ class FileOpeners extends ChangeNotifier {
         _map = (jsonDecode(raw) as Map).map((k, v) => MapEntry('$k', Map<String, String>.from(v as Map)));
         notifyListeners();
       }
+      _ask = (p.getStringList('fileAsk') ?? const []).toSet();
+      notifyListeners();
     });
+  }
+
+  bool asks(String kind) => _ask.contains(kind);
+
+  void setAsk(String kind, bool ask) {
+    ask ? _ask.add(kind) : _ask.remove(kind);
+    _prefs?.setStringList('fileAsk', _ask.toList());
+    notifyListeners();
   }
 
   SharedPreferences? _prefs;
   Map<String, Map<String, String>> _map = {};
+  Set<String> _ask = {}; // tipos donde se pregunta con qué abrir cada vez
 
-  Map<String, String>? of(String kind) => _map[kind];
+  /// App con la que abrir [kind] sin preguntar; null si hay que preguntar (o si era Termux para un APK).
+  Map<String, String>? of(String kind) {
+    final a = _map[kind];
+    if (_ask.contains(kind) || (kind == 'apk' && '${a?['pkg']}'.startsWith('com.termux'))) return null;
+    return a;
+  }
+
+  Map<String, String>? stored(String kind) => _map[kind];
 
   void set(String kind, Map<String, String>? app) {
     app == null ? _map.remove(kind) : _map[kind] = app;
@@ -64,6 +82,36 @@ final fileOpeners = FileOpeners();
 
 /// Abre [path] (de Debian). Sin [choose] usa la app recordada de su tipo; si no hay (o con [choose]),
 /// pregunta con cuál y la recuerda.
+/// Tipos de archivo configurables, en el orden de la lista.
+List<String> get fileKindNames => _kinds.keys.toList();
+
+/// Menú de ajustes: con qué abrir cada tipo de archivo, o preguntar cada vez.
+void showFileKindSettings(BuildContext context) => showPixelMenu(context, 'Abrir archivos de tipo…', [
+  for (final k in fileKindNames)
+    (
+      '$k: ${fileOpeners.asks(k) ? 'preguntar' : fileOpeners.stored(k)?['label'] ?? 'preguntar (sin elegir)'}',
+      () => _pickKindApp(context, k),
+    ),
+]);
+
+Future<void> _pickKindApp(BuildContext context, String kind) async {
+  final apps = List<Map>.from(
+    await native.invokeMethod<List>('appsForExt', {'ext': _kinds[kind]!.first}) ?? const [],
+  )..sort((a, b) => '${a['label']}'.toLowerCase().compareTo('${b['label']}'.toLowerCase()));
+  if (!context.mounted) return;
+  showPixelMenu(context, 'Abrir $kind con…', [
+    ('Preguntar cada vez${fileOpeners.asks(kind) ? '  ✓' : ''}', () => fileOpeners.setAsk(kind, true)),
+    for (final a in apps)
+      (
+        '${a['label']}${!fileOpeners.asks(kind) && a['pkg'] == fileOpeners.stored(kind)?['pkg'] ? '  ✓' : ''}',
+        () {
+          fileOpeners.set(kind, {'pkg': '${a['pkg']}', 'label': '${a['label']}'});
+          fileOpeners.setAsk(kind, false);
+        },
+      ),
+  ]);
+}
+
 Future<void> openGenerated(BuildContext context, String path, {bool choose = false}) async {
   final kind = fileKind(path);
   final saved = fileOpeners.of(kind);
@@ -76,7 +124,7 @@ Future<void> openGenerated(BuildContext context, String path, {bool choose = fal
       if (err == null) return;
       bridge.say('No pude abrirlo con ${saved['label']}: $err');
     }
-    final apps = List<Map>.from(await native.invokeMethod<List>('appsFor', {'path': local}) ?? const [])
+    final apps = List<Map>.from(await native.invokeMethod<List>('appsForExt', {'ext': local.split('.').last}) ?? const [])
       ..sort((a, b) => '${a['label']}'.toLowerCase().compareTo('${b['label']}'.toLowerCase()));
     if (!context.mounted) return;
     if (apps.isEmpty) return bridge.say('No hay ninguna app que abra .$kind.');
@@ -85,7 +133,7 @@ Future<void> openGenerated(BuildContext context, String path, {bool choose = fal
         (
           '${a['label']}${a['pkg'] == saved?['pkg'] ? '  (última)' : ''}',
           () async {
-            fileOpeners.set(kind, {'pkg': '${a['pkg']}', 'label': '${a['label']}'});
+            if (!fileOpeners.asks(kind)) fileOpeners.set(kind, {'pkg': '${a['pkg']}', 'label': '${a['label']}'});
             final err = await native.invokeMethod<String>('openFile', {'path': local, 'pkg': a['pkg']});
             if (err != null) bridge.say('No pude abrirlo: $err');
           },
@@ -286,4 +334,167 @@ class _PreviewState extends State<_Preview> {
           maxScale: 6,
           child: Center(child: Image(image: p)),
         );
+}
+
+/// Instala un APK que quedó en el almacenamiento compartido. Con Shizuku se lo pasa directo al instalador
+/// del sistema; si no se puede, abre la app Descargas para que lo toque ahí.
+Future<void> installBuiltApk(String path) async {
+  try {
+    final q = path.replaceAll("'", r"'\''");
+    // se fuerza el instalador del sistema (-p) para que no lo agarre Termux u otra app
+    final pkg = await native.invokeMethod<String>('installerPkg');
+    final r = await shizuku(
+      "am start -a android.intent.action.VIEW -t application/vnd.android.package-archive -d 'file://$q' --grant-read-uri-permission${pkg == null ? '' : ' -p $pkg'}",
+    );
+    final out = '${r?['out']}${r?['err']}';
+    if (r?['code'] == 0 && !out.contains('Error')) return;
+  } catch (_) {}
+  final err = await native.invokeMethod<String>('openDownloads');
+  bridge.say(err == null ? 'Tocá ${baseName(path)} en Descargas para instalarlo.' : 'No pude abrir Descargas: $err');
+}
+
+/// Recuadro de un APK recién compilado: tocar = instalar; mantener = copiar la ruta.
+class ApkCard extends StatelessWidget {
+  const ApkCard({super.key, required this.path});
+
+  final String path;
+
+  @override
+  Widget build(BuildContext context) => PixelTile(
+    maxLines: 2,
+    label: '▣ ${baseName(path)}\nTOCAR PARA INSTALAR',
+    onTap: () => installBuiltApk(path),
+    onLongPress: () => showPixelMenu(context, baseName(path), [
+      ('Instalar', () => installBuiltApk(path)),
+      ('Copiar ruta', () => Clipboard.setData(ClipboardData(text: path))),
+    ]),
+  );
+}
+
+/// Vista WEB de TERMINAL: los html que armó Claude en la sesión, abiertos en un navegador interno
+/// que ocupa el lugar de la consola. [paths] va del más nuevo al más viejo.
+class HtmlPane extends StatefulWidget {
+  const HtmlPane({super.key, required this.paths});
+
+  final List<String> paths;
+
+  @override
+  State<HtmlPane> createState() => _HtmlPaneState();
+}
+
+class _HtmlPaneState extends State<HtmlPane> {
+  final controller = WebViewController()..setJavaScriptMode(JavaScriptMode.unrestricted);
+  String? shown; // ruta (de Debian) cargada ahora
+  String? error;
+  String? loading;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.paths.isNotEmpty) _open(widget.paths.first);
+  }
+
+  Future<void> _open(String path) async {
+    setState(() {
+      loading = path;
+      error = null;
+    });
+    try {
+      final local = await bridge.fetchFile(path);
+      await controller.loadFile(local);
+      if (mounted) setState(() => shown = path);
+    } catch (e) {
+      if (mounted) setState(() => error = e is PlatformException ? (e.message ?? e.code).split('\n').first : '$e');
+    } finally {
+      if (mounted) setState(() => loading = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.paths.isEmpty) {
+      return Center(
+        child: Text(
+          'Claude todavía no armó ningún html en esta sesión.',
+          style: Px.text.copyWith(color: Px.dimText),
+          textAlign: TextAlign.center,
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final p in widget.paths)
+              PixelTile(label: '${p == shown ? '▶ ' : ''}${baseName(p)}', selected: p == shown, onTap: () => _open(p)),
+            if (shown != null)
+              PixelTile(label: 'ABRIR CON…', onTap: () => openGenerated(context, shown!, choose: true)),
+          ],
+        ),
+        if (loading != null || error != null)
+          Text(error ?? 'Trayendo ${baseName(loading!)}…', style: Px.text.copyWith(color: Px.accent)),
+        const SizedBox(height: 8),
+        Expanded(
+          child: Container(
+            clipBehavior: Clip.hardEdge,
+            decoration: Px.box(),
+            child: WebViewWidget(controller: controller),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Vista GIT de TERMINAL: rama, estado e historial del repo de la sesión (lo corre el puente).
+class GitPane extends StatefulWidget {
+  const GitPane({super.key, required this.cwd});
+
+  final String cwd;
+
+  @override
+  State<GitPane> createState() => _GitPaneState();
+}
+
+class _GitPaneState extends State<GitPane> {
+  late Future<Map> info = bridge.gitInfo(widget.cwd);
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      PixelTile(label: 'REFRESCAR', onTap: () => setState(() => info = bridge.gitInfo(widget.cwd))),
+      const SizedBox(height: 8),
+      Expanded(
+        child: FutureBuilder<Map>(
+          future: info,
+          builder: (context, snap) {
+            if (snap.hasError) {
+              final e = snap.error;
+              return Text(
+                e is PlatformException ? (e.message ?? e.code) : '$e',
+                style: Px.text.copyWith(color: Px.dimText),
+              );
+            }
+            final r = snap.data;
+            if (r == null) return Text('cargando…', style: Px.text.copyWith(color: Px.dimText));
+            final small = Px.text.copyWith(fontSize: Px.sz(16));
+            return ListView(
+              padding: const EdgeInsets.only(right: Px.unit * 2, bottom: Px.unit * 2),
+              children: [
+                Text('RAMA: ${r['branch']}', style: Px.text.copyWith(color: Px.accent)),
+                const SizedBox(height: 4),
+                Text('${r['status']}', style: small),
+                const SizedBox(height: 8),
+                Text('${r['log']}', style: small),
+              ],
+            );
+          },
+        ),
+      ),
+    ],
+  );
 }

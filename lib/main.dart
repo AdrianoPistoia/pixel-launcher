@@ -9,9 +9,14 @@ import 'pages.dart';
 import 'tabs.dart';
 import 'trinkets.dart';
 import 'utilities.dart';
+import 'tts.dart';
 import 'ui.dart';
 
-void main() => runApp(const App());
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  tts.init();
+  runApp(const App());
+}
 
 /// En un build y no en main: al cambiar de estilo se rearma y toma el tema nuevo.
 class App extends StatelessWidget {

@@ -11,6 +11,7 @@ import 'files.dart';
 import 'pad.dart';
 import 'projects.dart';
 import 'tabs.dart';
+import 'tts.dart';
 import 'ui.dart';
 import 'utilities.dart';
 import 'views.dart';
@@ -29,7 +30,7 @@ Future<void> nextTerminalView(int tab) {
 
 const _claudeApp = 'com.anthropic.claude';
 
-enum Msg { user, claude, tool, status, file, grill }
+enum Msg { user, claude, tool, status, file, apk, grill }
 
 /// Una línea del chat: tipo, texto y el detalle que se abre al tocarla (tools y avisos).
 typedef Line = (Msg, String, String?);
@@ -40,6 +41,15 @@ String? _writtenFile(Map b, Map? r) {
   final input = b['input'];
   final p = input is Map ? input['file_path'] : null;
   return p is String && p.isNotEmpty ? p : null;
+}
+
+/// APK que un comando Bash dejó en el almacenamiento compartido (p. ej. `cp … /sdcard/Download/app.apk`)
+/// y salió bien: se ofrece instalarlo con un toque.
+String? _builtApk(Map b, Map? r) {
+  if (b['name'] != 'Bash' || r == null || r['is_error'] == true) return null;
+  final cmd = (b['input'] is Map ? (b['input'] as Map)['command'] : null) ?? '';
+  final m = RegExp(r'((?:/sdcard|/storage/emulated/0)/[^\s\x27"]*\.apk)\b').allMatches('$cmd').lastOrNull;
+  return m?[1];
 }
 
 /// ¿El texto nombra la skill grill-me (con guion, espacio o sin nada)?
@@ -111,7 +121,7 @@ List<Line> chatLines(List<Map> events, String cwd) {
     if (mentions && i < armedAt) armedAt = i;
     if (ev['type'] == 'user' && !blocks.any((b) => b['type'] == 'tool_result')) lastUser = i;
   }
-  return [
+  final lines = [
     for (final (i, ev) in events.indexed)
       ...switch (ev['type']) {
         'user' || 'assistant' => () {
@@ -128,6 +138,7 @@ List<Line> chatLines(List<Map> events, String cwd) {
               else if (b['type'] == 'tool_use') ...[
                 _tool(b, results['${b['id']}'], rel),
                 if (_writtenFile(b, results['${b['id']}']) case final f?) (Msg.file, f, '${b['id']}'),
+                if (_builtApk(b, results['${b['id']}']) case final a?) (Msg.apk, a, '${b['id']}'),
               ],
           ];
         }(),
@@ -141,6 +152,15 @@ List<Line> chatLines(List<Map> events, String cwd) {
         ],
         _ => const <Line>[],
       },
+  ];
+  // un mismo APK recompilado varias veces: solo el último recuadro
+  final lastApk = {
+    for (final (i, l) in lines.indexed)
+      if (l.$1 == Msg.apk) l.$2: i,
+  };
+  return [
+    for (final (i, l) in lines.indexed)
+      if (l.$1 != Msg.apk || lastApk[l.$2] == i) l,
   ];
 }
 
@@ -207,11 +227,12 @@ List<(bool, String)> mdBlocks(String md) {
 /// Una línea de prosa: títulos (#), viñetas (- / *), **negrita** y `código` en color.
 TextSpan mdLine(String line) {
   final h = RegExp(r'^#{1,6} +').firstMatch(line);
-  if (h != null)
+  if (h != null) {
     return TextSpan(
       text: line.substring(h.end),
       style: TextStyle(color: Px.accent),
     );
+  }
   final text = line.replaceFirstMapped(RegExp(r'^( *)[-*] +'), (m) => '${m[1]}• ');
   final spans = <TextSpan>[];
   var at = 0;
@@ -568,16 +589,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     ),
   );
 
-  static const _lupa = [
-    '..####..',
-    '.#....#.',
-    '#......#',
-    '#......#',
-    '.#....#.',
-    '..####..',
-    '.....###',
-    '......##',
-  ];
+  static const _lupa = ['..####..', '.#....#.', '#......#', '#......#', '.#....#.', '..####..', '.....###', '......##'];
 
   /// Comandos y skills: un buscador con su lupa y RECIENTES (las últimas 15 tools de la sesión).
   /// Elegir uno lo pone en el mensaje.
@@ -791,8 +803,11 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
 
   /// Pide el nombre y crea un proyecto con esas sesiones.
   Future<void> _newProject(List<String> ids, {String? parent}) async {
-    final name = (await askText(context, parent == null ? 'Nombre del proyecto' : 'Nombre del subproyecto', initial: 'Proyecto'))
-        ?.trim();
+    final name = (await askText(
+      context,
+      parent == null ? 'Nombre del proyecto' : 'Nombre del subproyecto',
+      initial: 'Proyecto',
+    ))?.trim();
     if (name == null || name.isEmpty) return;
     projects.create(name, ids, parent: parent);
   }
@@ -819,14 +834,64 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     }
   }
 
+  /// Árbol de proyectos como un explorador de archivos: cada proyecto sangrado bajo su padre.
+  /// Tocar uno lo elige ([current] va marcado y no se puede elegir de nuevo).
+  void _folderPicker(String title, {Map<String, dynamic>? current, required void Function(String project) onPick}) {
+    final rows = <Widget>[];
+    void walk(String? parent, int depth) {
+      for (final p in projects.children(parent)) {
+        final here = p == current;
+        rows.add(
+          Builder(
+            builder: (ctx) => Padding(
+              padding: EdgeInsets.only(left: 16.0 * depth, top: 4),
+              child: PixelTile(
+                label:
+                    '${projects.children(p['id'] as String).isEmpty ? '▪' : '▾'} ${p['name']}${here ? '  (acá)' : ''}',
+                selected: here,
+                maxLines: null,
+                onTap: here
+                    ? null
+                    : () {
+                        Navigator.pop(ctx);
+                        onPick(p['id'] as String);
+                      },
+              ),
+            ),
+          ),
+        );
+        walk(p['id'] as String, depth + 1);
+      }
+    }
+
+    walk(null, 0);
+    showPixelDialog<void>(
+      context,
+      title,
+      (ctx) => rows.isEmpty
+          ? Text('Todavía no hay proyectos.', style: Px.text.copyWith(color: Px.dimText))
+          : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: rows),
+    );
+  }
+
   void _sessionMenu(Map<String, dynamic> s) {
     final id = s['id'] as String;
     final inProject = projects.of(id);
     showPixelMenu(context, 'Sesión', [
       if (inProject != null) ('Sacar de "${inProject['name']}"', () => projects.remove(id)),
-      for (final p in projects.list)
-        if (p != inProject) ('Mover a "${projects.pathOf(p)}"', () => projects.add(p['id'] as String, id)),
+      ('Mover a…', () => _folderPicker('Mover sesión a…', current: inProject, onPick: (p) => projects.add(p, id))),
       ('Nuevo proyecto con esta sesión', () => _newProject([id])),
+      (
+        'Renombrar sesión',
+        () async {
+          final name = await askText(
+            context,
+            'Título de la sesión (vacío = automático)',
+            initial: '${s['title'] ?? ''}',
+          );
+          if (name != null) bridge.rename(id, name.trim());
+        },
+      ),
       ('Terminar proceso', () => bridge.close(id)),
       (
         'Borrar sesión',
@@ -859,10 +924,11 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
       ),
       (
         'Borrar proyecto',
-        () => showPixelMenu(context, '¿Borrar "${p['name']}"? Las sesiones no se borran, quedan sueltas; los subproyectos suben un nivel', [
-          ('Cancelar', () {}),
-          ('Sí, borrar proyecto', () => projects.delete(id)),
-        ]),
+        () => showPixelMenu(
+          context,
+          '¿Borrar "${p['name']}"? Las sesiones no se borran, quedan sueltas; los subproyectos suben un nivel',
+          [('Cancelar', () {}), ('Sí, borrar proyecto', () => projects.delete(id))],
+        ),
       ),
     ]);
   }
@@ -1032,7 +1098,12 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
 
   /// Un proyecto con sus sesiones y, recursivo, sus subproyectos (sangrados según la profundidad).
   /// [next] da el índice de cada fila (el vaivén alterna según él).
-  List<Widget> _projectTree(Map<String, dynamic> p, Map<String, Map<String, dynamic>> byId, int depth, int Function() next) {
+  List<Widget> _projectTree(
+    Map<String, dynamic> p,
+    Map<String, Map<String, dynamic>> byId,
+    int depth,
+    int Function() next,
+  ) {
     final count = projects.idsOf(p).where(byId.containsKey).length;
     return [
       _projectHeader(p, next(), count, depth - 1),
@@ -1246,7 +1317,14 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
       if (bridge.live[id] case final t? when t.isNotEmpty) (Msg.claude, t, null),
     ];
     final todos = latestTodos(events);
-    final auto = tabStore.tabs[widget.tab]['auto'] == true;
+    final voice = tabStore.tabs[widget.tab]['voice'] == true;
+    final pane = (tabStore.tabs[widget.tab]['pane'] as String?) ?? 'console';
+    // html que Claude escribió, del más nuevo al más viejo, sin repetir
+    final htmls = <String>{
+      for (final l in lines.reversed)
+        if (l.$1 == Msg.file && fileKind(l.$2) == 'html') l.$2,
+    }.toList();
+    final queued = bridge.queue[id] ?? const <QueuedMsg>[];
     if (events.length != seen) {
       seen = events.length;
       // la lista va al revés: 0 es el final
@@ -1265,62 +1343,79 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
               },
             ),
             const SizedBox(width: 8),
+            // consola → html que armó Claude en un navegador interno → historial git
+            PixelTile(
+              label: 'VISTA: ${const {'console': 'CONSOLA', 'web': 'WEB', 'git': 'GIT'}[pane]}',
+              onTap: () => set({
+                'pane': const {'console': 'web', 'web': 'git', 'git': 'console'}[pane],
+              }),
+            ),
+            const SizedBox(width: 8),
             Expanded(child: _hint(cwd)),
           ],
         ),
         const SizedBox(height: 8),
-        if (todos.isNotEmpty) _todos(todos),
+        if (todos.isNotEmpty && pane == 'console') _todos(todos),
         Expanded(
-          child: ListView.separated(
-            controller: scroll,
-            reverse: true,
-            padding: const EdgeInsets.only(right: Px.unit * 2, bottom: Px.unit * 2),
-            itemCount: lines.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 4),
-            itemBuilder: (context, i) => switch (lines[lines.length - 1 - i]) {
-              (Msg.status, final t, null) => _hint(t),
-              // una tool corriendo (~) late mientras la sesión siga en un turno; si se cortó, queda como interrumpida (×)
-              (Msg.status || Msg.tool, final t, final d) => PixelTile(
-                maxLines: t.contains('\n') ? 2 : 1, // con título: objetivo arriba, comando abajo
-                label: t.startsWith('~ ') && !bridge.busy.contains(id) ? '× ${t.substring(2)}' : t,
-                pulse: t.startsWith('~ ') && bridge.busy.contains(id),
-                onTap: d == null ? null : () => _detail(t, d),
-              ),
-              // mis mensajes: pegados a la derecha, con fondo celeste (enfocables para bajar con el D-pad)
-              // archivo generado: tocar abre con la última app de su tipo; mantener (o menú) = elegir otra
-              (Msg.file, final t, final id) => FileCard(path: t, id: id ?? t),
-              // grill-me: el mensaje de Claude enmarcado; tocarlo abre el modal con las preguntas
-              (Msg.grill, final t, _) => _grillFrame(id, cwd, t),
-              (Msg.user, final t, _) => Align(
-                alignment: Alignment.centerRight,
-                child: LayoutBuilder(
-                  builder: (_, box) => ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: box.maxWidth * 0.85),
-                    child: Focus(
-                      child: Builder(
-                        builder: (ctx) => Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: Px.bubble(focused: Focus.of(ctx).hasFocus),
-                          child: Text(t, style: Px.text),
+          // SelectionArea: mantener apretado selecciona texto; arrastrar sigue scrolleando
+          child: switch (pane) {
+            'web' => HtmlPane(key: ValueKey('web$id${htmls.length}'), paths: htmls),
+            'git' => GitPane(key: ValueKey('git$id'), cwd: cwd),
+            _ => SelectionArea(
+              child: ListView.separated(
+                controller: scroll,
+                reverse: true,
+                padding: const EdgeInsets.only(right: Px.unit * 2, bottom: Px.unit * 2),
+                itemCount: lines.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 4),
+                itemBuilder: (context, i) => switch (lines[lines.length - 1 - i]) {
+                  (Msg.status, final t, null) => _hint(t),
+                  // una tool corriendo (~) late mientras la sesión siga en un turno; si se cortó, queda como interrumpida (×)
+                  (Msg.status || Msg.tool, final t, final d) => PixelTile(
+                    maxLines: t.contains('\n') ? 2 : 1, // con título: objetivo arriba, comando abajo
+                    label: t.startsWith('~ ') && !bridge.busy.contains(id) ? '× ${t.substring(2)}' : t,
+                    pulse: t.startsWith('~ ') && bridge.busy.contains(id),
+                    onTap: d == null ? null : () => _detail(t, d),
+                  ),
+                  // mis mensajes: pegados a la derecha, con fondo celeste (enfocables para bajar con el D-pad)
+                  // archivo generado: tocar abre con la última app de su tipo; mantener (o menú) = elegir otra
+                  (Msg.file, final t, final id) => FileCard(path: t, id: id ?? t),
+                  // APK compilado: un toque lo instala (sin ir al explorador de archivos)
+                  (Msg.apk, final t, _) => ApkCard(path: t),
+                  // grill-me: el mensaje de Claude enmarcado; tocarlo abre el modal con las preguntas
+                  (Msg.grill, final t, _) => _grillFrame(id, cwd, t),
+                  (Msg.user, final t, _) => Align(
+                    alignment: Alignment.centerRight,
+                    child: LayoutBuilder(
+                      builder: (_, box) => ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: box.maxWidth * 0.85),
+                        child: Focus(
+                          child: Builder(
+                            builder: (ctx) => Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: Px.bubble(focused: Focus.of(ctx).hasFocus),
+                              child: Text(t, style: Px.text),
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ),
-              // la respuesta de Claude, entera y sin marco: es lo que se lee
-              // (enfocable igual, para bajar con el D-pad; el marco aparece solo con foco)
-              (_, final t, _) => Focus(
-                child: Builder(
-                  builder: (ctx) => Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: Focus.of(ctx).hasFocus ? Px.box() : null,
-                    child: _markdown(t),
+                  // la respuesta de Claude, entera y sin marco: es lo que se lee
+                  // (enfocable igual, para bajar con el D-pad; el marco aparece solo con foco)
+                  (_, final t, _) => Focus(
+                    child: Builder(
+                      builder: (ctx) => Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: Focus.of(ctx).hasFocus ? Px.box() : null,
+                        child: _markdown(t),
+                      ),
+                    ),
                   ),
-                ),
+                },
               ),
-            },
-          ),
+            ),
+          },
         ),
         const SizedBox(height: 8),
         if (bridge.status != null) Text(bridge.status!, style: Px.text.copyWith(color: Px.accent)),
@@ -1331,31 +1426,208 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
           children: [
             PixelTile(
               autofocus: true,
-              // mientras Claude responde no se escribe ni se manda otro mensaje (DETENER lo corta)
-              label: bridge.busy.contains(id) ? 'RESPONDIENDO…' : 'ESCRIBIR',
+              // con Claude respondiendo el mensaje queda en cola y sale cuando termina el turno
+              label: bridge.busy.contains(id) ? 'ESCRIBIR (EN COLA)' : 'ESCRIBIR',
               pulse: bridge.busy.contains(id),
-              onTap: bridge.busy.contains(id)
-                  ? null
-                  : () async {
-                      final t = (await _compose(id))?.trim();
-                      final files = List<Attachment>.of(bridge.drafts.remove(id) ?? []);
-                      if (t != null && (t.isNotEmpty || files.isNotEmpty)) {
-                        bridge.send(id, cwd, t, files: files);
-                      } else {
-                        // se canceló: los archivos quedan para el próximo mensaje
-                        if (files.isNotEmpty) bridge.drafts[id] = files;
-                      }
-                    },
+              onTap: () async {
+                final t = (await _compose(id))?.trim();
+                final files = List<Attachment>.of(bridge.drafts.remove(id) ?? []);
+                if (t != null && (t.isNotEmpty || files.isNotEmpty)) {
+                  bridge.enqueue(id, cwd, t, files: files, voice: voice);
+                } else {
+                  // se canceló: los archivos quedan para el próximo mensaje
+                  if (files.isNotEmpty) bridge.drafts[id] = files;
+                }
+              },
             ),
-            if (bridge.busy.contains(id)) PixelTile(label: 'DETENER', onTap: () => bridge.stop(id)),
-            PixelTile(label: 'USO', onTap: _usage),
-            // modo auto: el MCP permite todo sin preguntar (incluye instalar apps y Shizuku)
-            PixelTile(label: auto ? 'AUTO: SÍ' : 'AUTO: NO', selected: auto, onTap: () => set({'auto': !auto})),
+            if (bridge.busy.contains(id))
+              PixelTile(
+                label: 'DETENER',
+                onTap: () {
+                  tts.stop();
+                  bridge.stop(id);
+                },
+              ),
+            if (queued.isNotEmpty) PixelTile(label: 'EN COLA (${queued.length})', onTap: () => _queueMenu(id)),
+            PixelTile(label: '⚙', onTap: () => _settings(id)),
           ],
         ),
       ],
     );
   }
+
+  /// Mensajes en cola de la sesión. Mientras esta vista (o el detalle de un mensaje) está abierta no sale
+  /// ninguno; al cerrarla, si Claude ya terminó, sale el primero.
+  Future<void> _queueMenu(String id) async {
+    if ((bridge.queue[id] ?? const []).isEmpty) return;
+    String short(QueuedMsg m) {
+      final t = (m.text.isEmpty ? '[adjuntos]' : m.text).replaceAll('\n', ' ');
+      return t.length > 60 ? '${t.substring(0, 60)}…' : t;
+    }
+
+    bridge.queueHold = true;
+    try {
+      await showPixelDialog<void>(
+        context,
+        'En cola: tocá uno para verlo',
+        (ctx) => ListenableBuilder(
+          listenable: bridge,
+          builder: (_, _) {
+            final q = bridge.queue[id] ?? const <QueuedMsg>[];
+            if (q.isEmpty) {
+              WidgetsBinding.instance.addPostFrameCallback((_) => ctx.mounted ? Navigator.pop(ctx) : null);
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!bridge.busy.contains(id) && q.isNotEmpty)
+                  PixelTile(
+                    autofocus: true,
+                    label: 'ENVIAR EL PRIMERO AHORA',
+                    maxLines: null,
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      bridge.sendNext(id, force: true);
+                    },
+                  ),
+                for (final m in q)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: PixelTile(label: short(m), maxLines: 3, onTap: () => _queuedDetail(id, m)),
+                  ),
+              ],
+            );
+          },
+        ),
+      );
+    } finally {
+      bridge.queueHold = false;
+    }
+  }
+
+  /// Un mensaje en cola entero (con scroll si es largo): DEJAR lo deja en la cola, ELIMINAR lo saca.
+  Future<void> _queuedDetail(String id, QueuedMsg m) => showPixelDialog<void>(
+    context,
+    'Mensaje en cola',
+    (ctx) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.5),
+          child: Container(
+            padding: const EdgeInsets.all(8),
+            decoration: Px.box(),
+            child: SingleChildScrollView(child: Text(m.text.isEmpty ? '[solo adjuntos]' : m.text, style: Px.text)),
+          ),
+        ),
+        if (m.files.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          _hint('Adjuntos: ${m.files.map((f) => f.name).join(', ')}'),
+        ],
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: PixelTile(autofocus: true, label: 'DEJAR', onTap: () => Navigator.pop(ctx)),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: PixelTile(
+                label: 'ELIMINAR',
+                onTap: () {
+                  bridge.unqueue(id, m);
+                  Navigator.pop(ctx);
+                },
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  /// Engranaje: uso del plan, modo auto, voz (se expande con sus opciones) y envío automático de la cola.
+  void _settings(String id) => showPixelDialog<void>(
+    context,
+    'Ajustes',
+    (ctx) => StatefulBuilder(
+      builder: (ctx, setLocal) {
+        final cfg = tabStore.tabs[widget.tab];
+        final auto = cfg['auto'] == true;
+        final voice = cfg['voice'] == true;
+        Future<void> change(Future<void> Function() f) async {
+          await f();
+          if (ctx.mounted) setLocal(() {});
+        }
+
+        Widget gap(Widget w) => Padding(padding: const EdgeInsets.only(top: 4), child: w);
+        return ListenableBuilder(
+          listenable: tts,
+          builder: (_, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PixelTile(
+                autofocus: true,
+                label: 'USO',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _usage();
+                },
+              ),
+              // modo auto: el MCP permite todo sin preguntar (incluye instalar apps y Shizuku)
+              gap(
+                PixelTile(
+                  label: auto ? 'AUTO: SÍ' : 'AUTO: NO',
+                  maxLines: null,
+                  onTap: () => change(() => tabStore.setConfig(widget.tab, {'auto': !auto})),
+                ),
+              ),
+              // voz: lee la respuesta en voz alta y pide respuestas cortas (docs/terminal.md); al prenderla se despliegan sus opciones
+              gap(
+                PixelTile(
+                  label: voice ? '▾ VOZ: SÍ' : '▸ VOZ: NO',
+                  selected: voice,
+                  maxLines: null,
+                  onTap: () => change(() {
+                    if (voice) tts.stop();
+                    return tabStore.setConfig(widget.tab, {'voice': !voice});
+                  }),
+                ),
+              ),
+              if (voice) ...[
+                gap(
+                  Padding(
+                    padding: const EdgeInsets.only(left: 16),
+                    child: PixelTile(
+                      label: 'MOTOR: ${engineLabel(tts.engine)}${tts.last == null ? '' : ' · ${tts.last}'}',
+                      maxLines: null,
+                      onTap: tts.cycle,
+                    ),
+                  ),
+                ),
+                gap(
+                  Padding(
+                    padding: const EdgeInsets.only(left: 16),
+                    child: PixelTile(label: 'VELOCIDAD: ${tts.speed}x', maxLines: null, onTap: tts.cycleSpeed),
+                  ),
+                ),
+              ],
+              gap(
+                PixelTile(
+                  label: bridge.autoSendQueue ? 'ENVÍO AUTOMÁTICO DE COLA: SÍ' : 'ENVÍO AUTOMÁTICO DE COLA: NO',
+                  maxLines: null,
+                  onTap: () => change(() => bridge.setAutoSendQueue(!bridge.autoSendQueue)),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
 
   /// claude.ai adentro de la pestaña (la web de las utilidades) y accesos a la app oficial:
   /// Android no deja meter la interfaz de otra app.

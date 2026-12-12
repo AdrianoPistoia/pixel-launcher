@@ -171,7 +171,8 @@ class _RingPageState extends State<RingPage> {
       final center = (x: box.maxWidth / 2, y: box.maxHeight * 0.46);
       return GestureDetector(
         onPanStart: (d) {
-          dial = RingDial(center: center, channels: n)..start(d.localPosition.dx, d.localPosition.dy, d.sourceTimeStamp);
+          dial = RingDial(center: center, channels: n)
+            ..start(d.localPosition.dx, d.localPosition.dy, d.sourceTimeStamp);
         },
         onPanUpdate: (d) {
           final dl = dial;
@@ -196,7 +197,9 @@ class _RingPageState extends State<RingPage> {
         child: TweenAnimationBuilder<double>(
           tween: Tween(end: live ?? sel.toDouble()),
           // siguiendo al dedo no se anima (tiempo real); al soltar, los mismos 320 ms de siempre
-          duration: live != null || MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 320),
+          duration: live != null || MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 320),
           curve: Curves.easeOutCubic,
           builder: (context, pos, _) => _ring(box.biggest, apps, pos),
         ),

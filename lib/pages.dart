@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:installed_apps/installed_apps.dart';
 
 import 'apps.dart';
+import 'files.dart';
 import 'gu.dart';
 import 'pad.dart';
 import 'tabs.dart';
@@ -185,6 +186,8 @@ class SystemPage extends StatelessWidget {
             onTap: () => store.setStyle(Px.gu ? PxStyle.pixel : PxStyle.gu),
           ),
         ),
+        const SizedBox(height: 4),
+        PixelTile(label: 'Abrir archivos con…', onTap: () => showFileKindSettings(context)),
         const SizedBox(height: 4),
         PixelTile(label: 'Copiar datos de uso', onTap: copyUsage),
         const SizedBox(height: 16),

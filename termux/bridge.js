@@ -1,7 +1,7 @@
 // Puente launcher <-> Claude Code (corre dentro de proot Debian, como root).
 // Protocolo y contrato: docs/terminal.md, sección "Puente". Solo stdlib de Node (>=18).
 const net = require('net'), fs = require('fs'), os = require('os'), path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const { randomUUID, timingSafeEqual } = require('crypto');
 
 // Las env vars son solo para probar en otro lado (PC); en producción valen los defaults.
@@ -9,10 +9,15 @@ const DIR = process.env.PIXEL_DIR || path.join(os.homedir(), '.pixel');
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const PORT = +process.env.PORT || 8765;
 // El chat del launcher muestra `description` como título de cada tool: que siempre diga el objetivo, cortito.
+// Modo voz (TTS): se agrega a cada mensaje (no al system prompt) para poder prenderlo y apagarlo sin reiniciar claude.
+// La historia lo saca (stripVoice) para que el chat no lo muestre.
+const VOICE = '\n\n<voz>Respuesta para leer en voz alta: máximo 2 oraciones cortas, la conclusión primero, sin introducción ni resumen final. Sin markdown, tablas, listas, emojis ni código; no leas rutas, URLs ni comandos. Prohibido ofrecer ampliar, preguntar si querés algo más o proponer próximos pasos (salvo que falte un dato imprescindible).</voz>';
+const unvoice = m => !m ? m : { ...m, content: Array.isArray(m.content) ? m.content.map(b => b && b.type === 'text' ? { ...b, text: stripVoice(b.text) } : b) : stripVoice(m.content) };
+const stripVoice = t => typeof t === 'string' ? t.replace(/\n\n<voz>[\s\S]*?<\/voz>/g, '') : t;
 const STYLE = 'En este chat cada comando se muestra como una caja con un TÍTULO. Al usar Bash (o cualquier tool con campo `description`) completá siempre `description` con 3 a 6 palabras en español que digan el OBJETIVO del comando, no qué hace (ej. "Instalar dependencias", "Ver qué ocupa espacio"). Ese título es lo que ve el usuario: no empieces los scripts con comentarios que expliquen para qué son.';
 const EXTRA = (process.env.CLAUDE_BRIDGE_ARGS || '').split(/\s+/).filter(Boolean); // ej. "--model haiku" (solo test)
 // Sube este número cuando cambie el protocolo: el launcher reinicia solo el puente viejo.
-const VERSION = 8;
+const VERSION = 12;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 fs.mkdirSync(DIR, { recursive: true });
@@ -156,6 +161,29 @@ const transcript = (id, cwd) => {
   try { for (const d of fs.readdirSync(root)) if (fs.existsSync(path.join(root, d, f))) return path.join(root, d, f); } catch {}
 };
 
+// Nombre de la sesión: el que puso el usuario (custom), si no uno corto que arma Claude (haiku) al terminar el
+// primer turno (auto). Mientras no haya, el primer mensaje recortado (title).
+const nameOf = s => s.custom || s.auto || s.title;
+const titling = new Set();
+function autoTitle(s, reply) {
+  if (s.custom || s.auto || titling.has(s.id)) return;
+  titling.add(s.id);
+  const prompt = 'Poné un título corto (2 a 5 palabras, en español, sin comillas ni punto final) que diga de qué se trata esta conversación. ' +
+    'Respondé SOLO el título.\n\nMensaje del usuario:\n' + s.title + '\n\nRespuesta:\n' + String(reply || '').slice(0, 600);
+  const c = spawn('claude', ['-p', '--model', 'haiku', '--tools', '', '--no-session-persistence', prompt], { cwd: DIR, stdio: ['ignore', 'pipe', 'ignore'] });
+  let out = '';
+  c.stdout.on('data', d => { out += d; });
+  const end = () => {
+    titling.delete(s.id);
+    const t = out.trim().split('\n')[0].replace(/^["'`#*\s]+|["'`.*\s]+$/g, '').slice(0, 60);
+    if (!t || !sessions.has(s.id)) return;
+    s.auto = t; save();
+    for (const sock of subs.get(s.id) || []) send(sock, { op: 'sessions', list: sessionList() });
+  };
+  c.on('error', end); c.on('close', end);
+  setTimeout(() => c.kill(), 60000).unref();
+}
+
 function start(s) {
   fs.mkdirSync(s.cwd, { recursive: true });
   const mcp = { mcpServers: { launcher: { type: 'http', url: `http://127.0.0.1:8766/mcp?session=${s.id}&cwd=${encodeURIComponent(s.cwd)}`, headers: { Authorization: 'Bearer ' + TOKEN } } } };
@@ -174,7 +202,7 @@ function start(s) {
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', lines(l => {
     let event; try { event = JSON.parse(l); } catch { return say(s.id, 'stdout no-JSON:', l.slice(0, 200)); }
-    if (event.type === 'result') p.busy = false;
+    if (event.type === 'result') { p.busy = false; if (!event.is_error) autoTitle(sessions.get(s.id) || s, event.result); }
     if (event.type === 'rate_limit_event' && event.rate_limit_info)
       fs.writeFile(USAGE_FILE, JSON.stringify({ ts: Date.now(), info: event.rate_limit_info }), () => {});
     broadcast(s.id, { op: 'event', id: s.id, event });
@@ -190,11 +218,13 @@ function start(s) {
   return p;
 }
 
+const sessionList = () => [...sessions.values()].sort((a, b) => b.updated - a.updated)
+  .map(s => ({ id: s.id, cwd: s.cwd, title: nameOf(s), updated: s.updated, running: procs.has(s.id), renamed: !!s.custom }));
+
 function handle(sock, m) {
   const { op, id } = m;
   if (op === 'sessions') {
-    const list = [...sessions.values()].sort((a, b) => b.updated - a.updated).map(s => ({ ...s, running: procs.has(s.id) }));
-    return send(sock, { op: 'sessions', list });
+    return send(sock, { op: 'sessions', list: sessionList() });
   }
   if (op === 'hello') return send(sock, { op: 'hello', version: VERSION, usage: savedUsage() });
   if (op === 'file') {
@@ -208,7 +238,17 @@ function handle(sock, m) {
       return reply({ name: path.basename(f), data: fs.readFileSync(f).toString('base64') });
     } catch (e) { return reply({ error: e.code === 'ENOENT' ? 'no existe (¿lo borraron?)' : e.message }); }
   }
-  if (!['open', 'send', 'stop', 'close', 'delete'].includes(op)) return send(sock, { op: 'error', message: 'op desconocida: ' + op });
+  if (op === 'git') {
+    // Rama, estado e historial del repo de la sesión (git; otros sistemas de versiones, más adelante).
+    const cwd = path.resolve(os.homedir(), String(m.cwd || ''));
+    const git = args => new Promise(res => execFile('git', ['-C', cwd, ...args], { timeout: 10000, maxBuffer: 1 << 20 }, (e, out, err) => res(e ? { error: (err || e.message).trim() } : { out: out.trimEnd() })));
+    Promise.all([git(['rev-parse', '--abbrev-ref', 'HEAD']), git(['status', '-sb']), git(['log', '--graph', '--decorate', '--oneline', '--all', '-n', '60'])]).then(([b, st, lg]) => {
+      if (b.error) return send(sock, { op: 'git', req: m.req, error: b.error.split('\n')[0] });
+      send(sock, { op: 'git', req: m.req, branch: b.out, status: st.out || '', log: lg.out || '' });
+    });
+    return;
+  }
+  if (!['open', 'send', 'stop', 'close', 'delete', 'rename'].includes(op)) return send(sock, { op: 'error', message: 'op desconocida: ' + op });
   if (!UUID.test(id)) return send(sock, { op: 'error', message: 'id inválido' });
   const known = sessions.get(id);
   if (op === 'open') {
@@ -216,7 +256,7 @@ function handle(sock, m) {
     if (f) for (const l of fs.readFileSync(f, 'utf8').split('\n')) {
       let o; try { o = JSON.parse(l); } catch { continue; }
       if ((o.type === 'user' || o.type === 'assistant') && !o.isMeta && !o.isSidechain)
-        send(sock, { op: 'event', id, event: { type: o.type, message: o.message } });
+        send(sock, { op: 'event', id, event: { type: o.type, message: o.type === 'user' ? unvoice(o.message) : o.message } });
     }
     subscribe(id, sock); // en el mismo tick que la historia: no se pierde ningún evento en vivo
   } else if (op === 'send') {
@@ -241,9 +281,16 @@ function handle(sock, m) {
     subscribe(id, sock); // quien manda sin haber hecho open igual ve las respuestas
     const p = procs.get(id) || start(s);
     p.busy = true;
-    p.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: text } }) + '\n');
+    p.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: m.voice === true ? text + VOICE : text } }) + '\n');
   } else if (op === 'stop') {
     procs.get(id)?.child.stdin.write(JSON.stringify({ type: 'control_request', request_id: randomUUID(), request: { subtype: 'interrupt' } }) + '\n');
+  } else if (op === 'rename') {
+    // Título de la sesión a mano; vacío = vuelve al automático.
+    if (!known) return send(sock, { op: 'error', message: 'sesión desconocida' });
+    const t = String(m.title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (t) known.custom = t; else delete known.custom;
+    save();
+    handle(sock, { op: 'sessions' });
   } else if (op === 'delete') {
     // Borra la sesión: mata el proceso, la saca del registro y borra transcript y adjuntos.
     const p = procs.get(id);
