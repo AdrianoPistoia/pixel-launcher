@@ -1,6 +1,6 @@
 # Shell propio (reemplazo de Shizuku): plan de integración
 
-Estado: **solo plan** (2026-12-12). No hay código en `lib/` ni `android/` todavía; ver "Bloqueo" abajo.
+Estado (2026-12-12): **hito 1 hecho** (server + cliente + test, medido en el teléfono). Hitos 2–7 pendientes. Ver "Hito 1: medido" abajo.
 Origen de todo lo medido: `spikes/shizuku/README.md` (secciones Estado y "Sin código de emparejado") y `spikes/shizuku/tools/RUNBOOK.md`.
 Código de referencia: `spikes/shizuku/s1-adb/app/src/main/java/ar/spike/adb/` (`Server`, `Mgr`, `Auto`, `PairService`, `BootReceiver`).
 
@@ -52,8 +52,8 @@ El spike deja el token en `SharedPreferences` y lo pasa por argv. Para producci�
 ## Hitos (cada uno: `flutter analyze && flutter test`, commit chico, push)
 | # | Hito | Archivos | Cómo se prueba |
 |---|---|---|---|
-| 0 | **Tree limpio**: resolver el bloqueo (abajo) | — | `git status` |
-| 1 | `Server.java` con token+UID+versión, y `ShellClient` (Kotlin: conecta, manda, parsea `code/out/err`) | `android/.../shell/*` | test JVM del parser; server real con `app_process` desde `android_shell` |
+| 0 ✅ | **Tree limpio**: resolver el bloqueo (abajo) | — | `git status` |
+| 1 ✅ | `Server.java` con token+UID+versión, y `ShellClient` (Kotlin: conecta, manda, parsea `code/out/err`) | `android/.../shell/*` | test JVM del parser; server real con `app_process` desde `android_shell` |
 | 2 | `AdbBridge`+`PairService`+`BootReceiver`+`Auto` portados; deps y repo JitPack en gradle; permisos en el manifest (`WRITE_SECURE_SETTINGS`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `CHANGE_WIFI_MULTICAST_STATE`, `ACCESS_WIFI_STATE`) | `android/app/*` | build **con aviso al usuario**; relanzar sin código (3,4 s) |
 | 3 | `shell()` elige backend: server propio si vive, si no Shizuku; canal `shellStatus` (`{backend, serverAlive, paired, secureSettings}`) | `MainActivity.kt`, `lib/claude.dart` | `android_shell` por el server; matar el server → cae a Shizuku |
 | 4 | UI en SYS: estado + botón EMPAREJAR (abre Ajustes y arranca `PairService`) + ARRANCAR/PARAR; pedir `POST_NOTIFICATIONS` | `lib/pages.dart` (SYS), `lib/ui.dart` | a mano; `PixelTile`, sin diálogos Material, colores de `Px` |
@@ -74,7 +74,26 @@ Las pruebas Dart de la UI/estado van en `test/` (ya hay `test/claude_test.dart`)
 - **(c) ¿`adb_wifi_enabled` se apaga solo?** Instantánea de hoy (2026-12-12): vale `1`, server `pxshell`/`s6srv` vivo (pid 16247). Una foto no prueba nada:
   hace falta que `Auto`/el launcher registre el valor cada vez que abre y en los cambios de red. Por eso `Auto.run` ya lo reenciende si lo encuentra en 0.
 
-## Bloqueo actual (por qué esto es solo un plan)
+## Hito 1: medido (2026-12-12, RedMagic NX779J, Android 16)
+Archivos: `android/.../shell/Server.java`, `android/.../shell/ShellClient.kt`, test `android/app/src/test/kotlin/.../ShellClientTest.kt`
+(+ `testImplementation junit` en `app/build.gradle.kts`). Nada de MainActivity ni manifest.
+- **Socket unix: DESCARTADO.** `LocalServerSocket` abstracto del shell: `connect` da `EACCES` (Permission denied) desde el launcher (vía `run-as`) y desde
+  Termux (app real). Shell→shell sí anda. O sea SELinux niega `connectto` al dominio `shell`; `getPeerCredentials` no llega a usarse.
+- **TCP loopback + `/proc/net/tcp6`: ANDA.** El shell (uid 2000) puede leer `/proc/net/tcp6`; el server busca la fila con puerto local = puerto origen del cliente
+  y remoto = el suyo, y toma la columna uid. Medido: cliente con uid del launcher (10609, vía `run-as`) → aceptado; otro app (el proot, uid 10612) y el propio
+  shell → `uid no permitido`; token malo → `token invalido`. El server lee las dos líneas antes de responder (si no, el RST pisa la respuesta).
+- Token por `PXTOKEN` (entorno; `/proc/<pid>/cmdline` queda sin token), comparación `MessageDigest.isEqual`. Log (`PXLOG`) creado por el server con `chmod 600`,
+  sin el token. Máx. 16 conexiones, `PXTIMEOUT` s por comando (default 120; vencido → `code=124` + `[timeout N s]`), salida máx. 16 MB por flujo.
+- `__info__` → `uid=2000 pid=.. uptime_s=.. versionCode=<PXVER> transport=tcp`; `__quit__` → `bye` y `halt`. El versionCode lo pasa el launcher por `PXVER`
+  (en app_process no hay PackageManager cómodo). Probado: `ensureVersion("8")` contra un server `ver=7` lo apaga y llama a `relaunch`.
+- Salida de 3 MB y 1,3 MB, 6 clientes en paralelo y exit codes OK. Parser: 8 tests JVM (compilados con kotlinc del gradle, no con gradle del proyecto) OK.
+- **Límite de la prueba:** `run-as` corre en el dominio `runas_app`, no `untrusted_app`; el uid es el del launcher pero el contexto SELinux no es idéntico.
+  El TCP desde un `untrusted_app` real sí quedó medido (el proot). La verificación final con el APK del launcher queda para el hito 3.
+- Lanzamiento esperado (hito 2/3): `(PXTOKEN=.. PXUID=<uid launcher> PXVER=<versionCode> PXLOG=/data/local/tmp/pxshell.log CLASSPATH=<apk> setsid nohup
+  app_process /system/bin --nice-name=pxshell com.adrip.pixel_launcher.shell.Server <puerto> >/dev/null 2>&1 </dev/null &); sleep 2`. El puerto lo elige el launcher.
+- El server `s6srv` del spike no se tocó.
+
+## Bloqueo (resuelto en el hito 0; historia)
 El working tree tiene cambios sin commitear de otras sesiones en **todos** los archivos que este trabajo tiene que editar: `MainActivity.kt`,
 `AndroidManifest.xml`, `android/app/build.gradle.kts`, `lib/claude.dart`, `lib/files.dart`, `lib/terminal.dart`, `lib/pages.dart`, `lib/ui.dart` y
 `docs/features.md`. Se pidió no tocarlos, así que no se editó ninguno (y `git pull --rebase` no se puede correr con el tree sucio; `origin/main` no
