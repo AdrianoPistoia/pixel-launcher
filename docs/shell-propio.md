@@ -58,7 +58,7 @@ El spike deja el token en `SharedPreferences` y lo pasa por argv. Para producci�
 | 3 ✍️ | `shell()` elige backend: server propio si vive, si no Shizuku; canal `shellStatus` (`{backend, serverAlive, paired, secureSettings}`) | `MainActivity.kt`, `lib/claude.dart` | `android_shell` por el server; matar el server → cae a Shizuku |
 | 4 ✍️ | UI en SYS: estado + botón EMPAREJAR (abre Ajustes y arranca `PairService`) + ARRANCAR/PARAR; pedir `POST_NOTIFICATIONS` | `lib/pages.dart` (SYS), `lib/ui.dart` | a mano; `PixelTile`, sin diálogos Material, colores de `Px` |
 | 5 ✍️ | `install_apk`/`installBuiltApk` por stdin/`/data/local/tmp`; PERMISO SHIZUKU → "procesos fantasma" por el server | `lib/claude.dart`, `lib/files.dart`, `lib/terminal.dart` | instalar un APK de `/sdcard/Download` |
-| 6 | Medir reinicio / cambio de red / toggle (abajo) | `docs/shell-propio.md` | procedimiento abajo |
+| 6 ⏳ | Medir reinicio / cambio de red / toggle (abajo) | `docs/shell-propio.md` | procedimiento abajo |
 | 7 | Tras (6) OK: sacar Shizuku (deps, provider, `ensureShizuku`, textos) | varios | `flutter analyze && flutter test` |
 
 Las pruebas Dart de la UI/estado van en `test/` (ya hay `test/claude_test.dart`); lo nativo se prueba en el teléfono. Abrir apps sigue por `store.launch`
@@ -143,3 +143,17 @@ El working tree tiene cambios sin commitear de otras sesiones en **todos** los a
 tiene commits nuevos, así que no hacía falta). Los hitos 1–2 podrían empezar en archivos nuevos, pero no se compilan ni se prueban sin gradle de
 todo el proyecto, y no se compila sin avisar. Cuando esas sesiones commitseen, se arranca por el hito 1. Falta además actualizar el estado en
 `docs/features.md` (fila "Independizarse de Shizuku y de Termux"): se hace en el hito 0/1, cuando el archivo esté limpio.
+
+## Hito 6: PENDIENTE DE MEDIR (2026-12-12) — nada medido todavía
+No se instaló el APK (instalarlo cierra el launcher y la sesión de Claude; el usuario eligió instalar él). Solo hay procedimiento, **ningún resultado**.
+APK listo: `build/app/outputs/flutter-apk/app-debug.apk` (hito 5, compilado 04:42). Sin `adb` en el teléfono: usar `android_shell` / Terminal.
+**0. Cerrar pruebas de los hitos 3–5** (anotar OK/falla de cada una):
+1. Instalar el APK. SYS > SHELL PROPIO > EMPAREJAR (notificación "Vincular con código", escribir el código).
+2. ARRANCAR; `android_shell id` debe dar `uid=2000` y el panel `Backend: server`.
+3. PARAR → `android_shell id` debe seguir andando (cae a Shizuku, panel `Backend: shizuku`).
+4. Instalar un APK de `/sdcard/Download` (nuevo `installCmd`); leer `/data/local/tmp/pixel-install.log`.
+**(a) Reinicio:** con server vivo, `date +%s; settings get global adb_wifi_enabled`, reiniciar, y SIN abrir la app esperar ~60 s; después (desde Terminal/Shizuku o adb)
+`ps -A | grep pxshell`, `cat /data/data/com.adrip.pixel_launcher/files/shell.log` (o `run-as`), `cat /data/local/tmp/pxshell.log`, `logcat -d | grep -iE "BootReceiver|PairService|pixel_launcher"`.
+Anotar: ¿`BOOT_COMPLETED`?, ¿FGS `specialUse` aceptado o `ForegroundServiceStartNotAllowedException`?, ¿Wi-Fi a tiempo, reintentos de `connectTls`?, ¿server vuelto solo y a los cuántos s?
+Repetir abriendo el launcher (plan B si el FGS se rechazó). **(b) Red:** con server muerto (PARAR) y emparejado, cambiar a otro Wi-Fi/AP, ARRANCAR, ver si pide código (`AdbPairingRequiredException` en `shell.log`).
+**(c) Toggle:** anotar `settings get global adb_wifi_enabled` antes/después de reinicio, cambio de red y modo avión; ver en `shell.log` si `Auto.run` lo reencendió.
