@@ -1,6 +1,6 @@
 # Shell propio (reemplazo de Shizuku): plan de integración
 
-Estado (2026-12-12): **hitos 1 y 2 hechos**; **hitos 3 y 4 escritos, sin compilar ni probar en el teléfono** (ver "Hito 3" y "Hito 4"). Hitos 5–7 pendientes.
+Estado (2026-12-12): **hitos 1 y 2 hechos**; **hitos 3, 4 y 5 escritos, sin compilar ni probar en el teléfono** (ver "Hito 3", "Hito 4" y "Hito 5"). Hitos 6–7 pendientes.
 Origen de todo lo medido: `spikes/shizuku/README.md` (secciones Estado y "Sin código de emparejado") y `spikes/shizuku/tools/RUNBOOK.md`.
 Código de referencia: `spikes/shizuku/s1-adb/app/src/main/java/ar/spike/adb/` (`Server`, `Mgr`, `Auto`, `PairService`, `BootReceiver`).
 
@@ -57,7 +57,7 @@ El spike deja el token en `SharedPreferences` y lo pasa por argv. Para producci�
 | 2 ✅ | `AdbBridge`+`PairService`+`BootReceiver`+`Auto` portados; deps y repo JitPack en gradle; permisos en el manifest (`WRITE_SECURE_SETTINGS`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `CHANGE_WIFI_MULTICAST_STATE`, `ACCESS_WIFI_STATE`) | `android/app/*` | build **con aviso al usuario**; relanzar sin código (3,4 s) |
 | 3 ✍️ | `shell()` elige backend: server propio si vive, si no Shizuku; canal `shellStatus` (`{backend, serverAlive, paired, secureSettings}`) | `MainActivity.kt`, `lib/claude.dart` | `android_shell` por el server; matar el server → cae a Shizuku |
 | 4 ✍️ | UI en SYS: estado + botón EMPAREJAR (abre Ajustes y arranca `PairService`) + ARRANCAR/PARAR; pedir `POST_NOTIFICATIONS` | `lib/pages.dart` (SYS), `lib/ui.dart` | a mano; `PixelTile`, sin diálogos Material, colores de `Px` |
-| 5 | `install_apk`/`installBuiltApk` por stdin/`/data/local/tmp`; PERMISO SHIZUKU → "procesos fantasma" por el server | `lib/claude.dart`, `lib/files.dart`, `lib/terminal.dart` | instalar un APK de `/sdcard/Download` |
+| 5 ✍️ | `install_apk`/`installBuiltApk` por stdin/`/data/local/tmp`; PERMISO SHIZUKU → "procesos fantasma" por el server | `lib/claude.dart`, `lib/files.dart`, `lib/terminal.dart` | instalar un APK de `/sdcard/Download` |
 | 6 | Medir reinicio / cambio de red / toggle (abajo) | `docs/shell-propio.md` | procedimiento abajo |
 | 7 | Tras (6) OK: sacar Shizuku (deps, provider, `ensureShizuku`, textos) | varios | `flutter analyze && flutter test` |
 
@@ -125,6 +125,16 @@ solo para `com.github.MuntashirAkon.*`: `spake2-java` es otro grupo y sin el reg
 - EMPAREJAR: `notifPermission()` → `shellPair()` (PairService espera el diálogo) → `shellSettings()` (Ajustes con `toggle_adb_wireless`). El usuario toca "Vincular con código" y escribe el código en la notificación.
 - Canales nuevos: `shellSettings` (`ACTION_APPLICATION_DEVELOPMENT_SETTINGS` + `:settings:fragment_args_key`), `shellStop` (`Auto.client().quit()` = `__quit__`), `notifPermission` (request code 7).
 - Falta (con aviso al usuario, build): compilar, emparejar, ARRANCAR, y cerrar las pruebas del hito 3: `android_shell` por el server; PARAR/matar el server → cae a Shizuku.
+
+## Hito 5: escrito (2026-12-12), SIN PROBAR EN EL TELÉFONO
+`lib/claude.dart`, `lib/files.dart`, `lib/terminal.dart`. `flutter analyze && flutter test` OK.
+- `installCmd(path)` (claude.dart): `f='<ruta>'; s=$(stat -c %s "$f") || exit 1; setsid nohup sh -c 'cat "$0" | pm install -r -d -S "$1"' "$f" "$s" > /data/local/tmp/pixel-install.log 2>&1 &`.
+  El shell lee la ruta con `cat` y `pm` recibe los bytes por stdin: el sistema no abre `/sdcard` (fallo de SELinux). Desacoplado porque instalar el launcher mata la app.
+- `install_apk` (MCP) usa `installCmd`. `installBuiltApk` (recuadro ▣ del chat) ya no usa `am start VIEW file://`: instala con `installCmd`, espera 6 s, lee el log y lo dice;
+  si el comando falla, abre Descargas como antes.
+- TERMINAL > pasos: PERMISO SHIZUKU pasó a **PROCESOS FANTASMA**: exige `backend == server` en `shellStatus()` (si no, manda a SYS > SHELL PROPIO) y corre los `settings put`/`device_config` por `shizuku()` (= server).
+  Ya no llama a `shizukuPermission`.
+- Falta: probar instalando un APK de `/sdcard/Download` (requiere compilar e instalar, con aviso).
 
 ## Bloqueo (resuelto en el hito 0; historia)
 El working tree tiene cambios sin commitear de otras sesiones en **todos** los archivos que este trabajo tiene que editar: `MainActivity.kt`,

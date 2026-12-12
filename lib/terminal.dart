@@ -411,19 +411,20 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
       ),
       ('LOGIN', 'Abre Claude en Termux para hacer /login con tu cuenta.', loginClaude),
       (
-        'PERMISO SHIZUKU',
-        'Deja que Claude cambie ajustes e instale apps, y apaga el límite de procesos de Android 12+ '
-            '(si no, corta las sesiones largas). Abrí Shizuku antes.',
+        'PROCESOS FANTASMA',
+        'Apaga el límite de procesos de Android 12+ (si no, corta las sesiones largas). '
+            'Necesita el server propio andando (SYS > SHELL PROPIO).',
         () async {
-          if (await native.invokeMethod<bool>('shizukuPermission') != true) {
-            return bridge.say('Shizuku no autorizó: ¿está corriendo?');
+          final st = await shellStatus();
+          if (st?['backend'] != 'server') {
+            return bridge.say('Primero arrancá el server propio en SYS > SHELL PROPIO.');
           }
           // Android 13+: el ajuste; Android 12: el límite (GMS lo puede pisar al rato)
-          await shizuku(
+          final r = await shizuku(
             'settings put global settings_enable_monitor_phantom_procs false; '
             'device_config put activity_manager max_phantom_processes 2147483647',
           );
-          bridge.say('Shizuku autorizado y límite de procesos apagado.');
+          bridge.say(r?['code'] == 0 ? 'Límite de procesos fantasma apagado.' : 'Falló: ${r?['err']}');
         },
       ),
     ];
@@ -434,7 +435,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
           PixelTile(label: '< VOLVER', onTap: () => setState(() => showSteps = false)),
           const SizedBox(height: 8),
         ],
-        _hint('Antes: Termux de F-Droid con allow-external-apps=true, y Shizuku.'),
+        _hint('Antes: Termux de F-Droid con allow-external-apps=true, y el server propio (SYS).'),
         for (final (i, (label, about, action)) in steps.indexed) ...[
           const SizedBox(height: 8),
           PixelTile(autofocus: i == 0, label: label, onTap: () => _run(action)),

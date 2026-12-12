@@ -336,18 +336,20 @@ class _PreviewState extends State<_Preview> {
         );
 }
 
-/// Instala un APK que quedó en el almacenamiento compartido. Con Shizuku se lo pasa directo al instalador
-/// del sistema; si no se puede, abre la app Descargas para que lo toque ahí.
+/// Instala un APK del almacenamiento compartido por el shell (`cat | pm install -S`, ver [installCmd]).
+/// Si no se puede, abre la app Descargas para que lo toque ahí.
 Future<void> installBuiltApk(String path) async {
   try {
-    final q = path.replaceAll("'", r"'\''");
-    // se fuerza el instalador del sistema (-p) para que no lo agarre Termux u otra app
-    final pkg = await native.invokeMethod<String>('installerPkg');
-    final r = await shizuku(
-      "am start -a android.intent.action.VIEW -t application/vnd.android.package-archive -d 'file://$q' --grant-read-uri-permission${pkg == null ? '' : ' -p $pkg'}",
-    );
-    final out = '${r?['out']}${r?['err']}';
-    if (r?['code'] == 0 && !out.contains('Error')) return;
+    final r = await shizuku(installCmd(path));
+    if (r?['code'] == 0) {
+      bridge.say('Instalando ${baseName(path)}…');
+      // si el APK no es el launcher, el resultado se alcanza a leer
+      await Future.delayed(const Duration(seconds: 6));
+      final log = await shizuku('cat $installLog');
+      final out = '${log?['out']}'.trim();
+      if (out.isNotEmpty) bridge.say(out);
+      return;
+    }
   } catch (_) {}
   final err = await native.invokeMethod<String>('openDownloads');
   bridge.say(err == null ? 'Tocá ${baseName(path)} en Descargas para instalarlo.' : 'No pude abrir Descargas: $err');

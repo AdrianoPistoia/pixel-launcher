@@ -878,15 +878,20 @@ Future<bool> shellStop() async => await native.invokeMethod<bool>('shellStop') =
 /// Pide POST_NOTIFICATIONS (la notificación del emparejado la necesita). true = concedido.
 Future<bool> notifPermission() async => await native.invokeMethod<bool>('notifPermission') == true;
 
+/// Comando de shell que instala [path] leyéndolo con `cat` (uid shell lo puede leer en /sdcard) y pasándoselo a
+/// `pm install -S <tamaño>` por stdin: así el sistema no abre la ruta y no choca con SELinux. Desacoplado
+/// (setsid/nohup) porque instalar el launcher mata a la app; el resultado queda en [installLog].
+String installCmd(String path) {
+  final q = path.replaceAll("'", r"'\''");
+  return "f='$q'; s=\$(stat -c %s \"\$f\") || exit 1; "
+      "setsid nohup sh -c 'cat \"\$0\" | pm install -r -d -S \"\$1\"' \"\$f\" \"\$s\" > $installLog 2>&1 &";
+}
+
+const installLog = '/data/local/tmp/pixel-install.log';
+
 String _install(String path) {
   // primero responde: si el APK es el launcher, instalarlo lo mata
-  Future.delayed(
-    const Duration(seconds: 1),
-    // desacoplado: Shizuku mata los procesos de una app cuando ella muere, y la instalación la mata
-    () => shizuku(
-      "setsid nohup pm install -r -d '${path.replaceAll("'", r"'\''")}' > /data/local/tmp/pixel-install.log 2>&1 &",
-    ),
-  ).catchError((_) => null);
+  Future.delayed(const Duration(seconds: 1), () => shizuku(installCmd(path))).catchError((_) => null);
   return 'Instalando $path en 1 s.';
 }
 
