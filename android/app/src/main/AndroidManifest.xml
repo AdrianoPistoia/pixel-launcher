@@ -6,9 +6,17 @@
     <!-- KeepAlive: que Android no mate al launcher (y su MCP) con Claude trabajando. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <!-- Shell propio (reemplazo de Shizuku): ADB por Wi-Fi para lanzar el server, relanzado sin código tras reiniciar. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application
         android:label="Pixel Launcher"
         android:name="${applicationName}"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher">
         <activity
             android:name=".MainActivity"
@@ -54,6 +62,14 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Servidor MCP local para Claude Code en Termux mientras corre un turno"/>
         </service>
+        <!-- Shell propio: emparejado ADB (notificación con RemoteInput) y relanzado del server. -->
+        <service android:name=".shell.PairService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Emparejar ADB por Wi-Fi y lanzar el shell local del launcher"/>
+        </service>
+        <receiver android:name=".shell.BootReceiver" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
+        </receiver>
         <!-- Shizuku le pasa su binder al launcher por acá. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

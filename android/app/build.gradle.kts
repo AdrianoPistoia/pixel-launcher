@@ -53,6 +53,11 @@ dependencies {
     implementation("dev.rikka.shizuku:provider:13.1.5")
     // TTS neuronal sin red (solo Piper). Va la 1.12.x: la 2.0 sacó espeak de Piper. El AAR se baja a mano (docs/terminal.md)
     implementation(files("libs/sherpa-onnx-1.12.40.aar"))
+    // Shell propio (hito 2). libadb-android: licencia dual GPL-3.0-or-later OR Apache-2.0; se usa bajo Apache-2.0
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+    implementation("com.github.MuntashirAkon:sun-security-android:1.1") // genera el certificado X.509
+    implementation("org.conscrypt:conscrypt-android:2.5.3")              // TLS 1.3 para el emparejado
+    implementation("androidx.annotation:annotation:1.9.1")
     // Test JVM del parser de ShellClient (app/src/test/kotlin)
     testImplementation("junit:junit:4.13.2")
 }
