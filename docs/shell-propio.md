@@ -157,3 +157,5 @@ APK listo: `build/app/outputs/flutter-apk/app-debug.apk` (hito 5, compilado 04:4
 Anotar: ¿`BOOT_COMPLETED`?, ¿FGS `specialUse` aceptado o `ForegroundServiceStartNotAllowedException`?, ¿Wi-Fi a tiempo, reintentos de `connectTls`?, ¿server vuelto solo y a los cuántos s?
 Repetir abriendo el launcher (plan B si el FGS se rechazó). **(b) Red:** con server muerto (PARAR) y emparejado, cambiar a otro Wi-Fi/AP, ARRANCAR, ver si pide código (`AdbPairingRequiredException` en `shell.log`).
 **(c) Toggle:** anotar `settings get global adb_wifi_enabled` antes/después de reinicio, cambio de red y modo avión; ver en `shell.log` si `Auto.run` lo reencendió.
+- **(a) Reportado por el usuario (2026-12-12, sin logs):** apagó y prendió el teléfono, abrió Termux (no el launcher) y "el puente funcionó sin Shizuku". `uptime` confirmó reinicio reciente (2 min).
+  NO verificado por mí: `android_shell` respondió "Shizuku no está corriendo" justo después, y no pude leer `shell.log`/`pxshell.log` desde el proot (uid 10612). Faltan: `BOOT_COMPLETED`, FGS desde boot, reintentos de `connectTls`, tiempo hasta que vuelve el server, y (b) y (c).
