@@ -302,19 +302,48 @@ class MainActivity : FlutterActivity() {
                         Shizuku.requestPermission(SHIZUKU_PERMISSION)
                     }
                 }
-                // Comando como usuario shell (uid 2000) vía Shizuku. Devuelve {code, out, err}.
+                // Comando como usuario shell (uid 2000): server propio si vive, si no Shizuku. Devuelve {code, out, err}.
                 "shizuku" -> {
-                    if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                        return@setMethodCallHandler result.error("no-shizuku", "Shizuku no está corriendo o no dio permiso", null)
-                    }
                     val cmd = call.argument<String>("cmd")!!
                     Thread {
-                        val out = runCatching { shell(cmd) }
+                        val out = runCatching { shellAuto(cmd) }
                         runOnUiThread {
-                            out.fold({ result.success(it) }, { result.error("shizuku", it.message, null) })
+                            out.fold(
+                                { result.success(it) },
+                                { result.error(if (it is NoShell) "no-shizuku" else "shizuku", it.message, null) },
+                            )
                         }
                     }.start()
                 }
+                // {backend: server|shizuku|none, serverAlive, paired, secureSettings}
+                "shellStatus" -> Thread {
+                    val st = runCatching {
+                        val alive = serverAlive()
+                        mapOf(
+                            "backend" to when {
+                                alive -> "server"
+                                shizukuReady() -> "shizuku"
+                                else -> "none"
+                            },
+                            "serverAlive" to alive,
+                            "paired" to File(filesDir, "adb.key").exists(),
+                            "secureSettings" to (checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED),
+                        )
+                    }
+                    runOnUiThread { st.fold({ result.success(it) }, { result.error("shellStatus", it.message, null) }) }
+                }.start()
+                // Emparejado (sin UI todavía): arranca PairService en modo pair; la notificación pide el código.
+                "shellPair" -> result.success(
+                    runCatching {
+                        startForegroundService(Intent(this, com.adrip.pixel_launcher.shell.PairService::class.java).putExtra("mode", "pair"))
+                        null
+                    }.getOrElse { it.message ?: "no se pudo iniciar PairService" },
+                )
+                // Lanza o actualiza el server por ADB. true si quedó vivo.
+                "shellStart" -> Thread {
+                    val ok = runCatching { com.adrip.pixel_launcher.shell.Auto.run(this, "canal") }
+                    runOnUiThread { ok.fold({ result.success(it) }, { result.error("shellStart", it.message, null) }) }
+                }.start()
                 // Con Claude trabajando, servicio en primer plano: si Android mata al launcher, muere el MCP
                 // (permisos) y el turno se queda sin poder usar tools.
                 "keepAlive" -> {
@@ -446,6 +475,28 @@ class MainActivity : FlutterActivity() {
         Shizuku::class.java.getDeclaredMethod(
             "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java,
         ).apply { isAccessible = true }
+    }
+
+    private class NoShell(msg: String) : Exception(msg)
+
+    private fun shizukuReady() = Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+
+    private fun serverAlive() = com.adrip.pixel_launcher.shell.Auto.client(this)?.alive() == true
+
+    /** Server propio si vive; si no, Shizuku. */
+    private fun shellAuto(cmd: String): Map<String, Any> {
+        val c = com.adrip.pixel_launcher.shell.Auto.client(this)
+        if (c != null) {
+            // el protocolo del server es de una línea: los saltos van codificados y se evalúan igual que `sh -c`
+            val line = if ('\n' in cmd) {
+                "eval \"\$(echo ${android.util.Base64.encodeToString(cmd.toByteArray(), android.util.Base64.NO_WRAP)} | base64 -d)\""
+            } else cmd
+            val r = runCatching { c.exec(line) }
+            r.getOrNull()?.let { return mapOf("code" to it.code, "out" to it.out, "err" to it.err) }
+            if (!shizukuReady()) throw NoShell("Server propio caído (${r.exceptionOrNull()?.message}) y Shizuku no disponible")
+        }
+        if (!shizukuReady()) throw NoShell("Ni el server propio ni Shizuku están disponibles")
+        return shell(cmd)
     }
 
     private fun shell(cmd: String): Map<String, Any> {

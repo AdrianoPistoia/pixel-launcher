@@ -860,6 +860,15 @@ Future<Map<String, Object>> _call(String name, Map args, Uri from) async {
 /// Comando como usuario shell vía Shizuku: {code, out, err}.
 Future<Map?> shizuku(String cmd) => native.invokeMethod<Map>('shizuku', {'cmd': cmd});
 
+/// Estado del shell: {backend: server|shizuku|none, serverAlive, paired, secureSettings}.
+Future<Map?> shellStatus() => native.invokeMethod<Map>('shellStatus');
+
+/// Arranca PairService (modo pair). null = ok, si no el mensaje de error.
+Future<String?> shellPair() => native.invokeMethod<String>('shellPair');
+
+/// Lanza o actualiza el server por ADB (bloquea unos segundos). true = quedó vivo.
+Future<bool> shellStart() async => await native.invokeMethod<bool>('shellStart') == true;
+
 String _install(String path) {
   // primero responde: si el APK es el launcher, instalarlo lo mata
   Future.delayed(

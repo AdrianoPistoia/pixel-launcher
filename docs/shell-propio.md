@@ -1,6 +1,6 @@
 # Shell propio (reemplazo de Shizuku): plan de integración
 
-Estado (2026-12-12): **hitos 1 y 2 hechos** (el 2 compila e instala; relanzado sin código SIN PROBAR, ver "Hito 2"). Hitos 3–7 pendientes.
+Estado (2026-12-12): **hitos 1 y 2 hechos**; **hito 3 escrito, sin compilar ni probar en el teléfono** (ver "Hito 3"). Hitos 4–7 pendientes.
 Origen de todo lo medido: `spikes/shizuku/README.md` (secciones Estado y "Sin código de emparejado") y `spikes/shizuku/tools/RUNBOOK.md`.
 Código de referencia: `spikes/shizuku/s1-adb/app/src/main/java/ar/spike/adb/` (`Server`, `Mgr`, `Auto`, `PairService`, `BootReceiver`).
 
@@ -55,7 +55,7 @@ El spike deja el token en `SharedPreferences` y lo pasa por argv. Para producci�
 | 0 ✅ | **Tree limpio**: resolver el bloqueo (abajo) | — | `git status` |
 | 1 ✅ | `Server.java` con token+UID+versión, y `ShellClient` (Kotlin: conecta, manda, parsea `code/out/err`) | `android/.../shell/*` | test JVM del parser; server real con `app_process` desde `android_shell` |
 | 2 ✅ | `AdbBridge`+`PairService`+`BootReceiver`+`Auto` portados; deps y repo JitPack en gradle; permisos en el manifest (`WRITE_SECURE_SETTINGS`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `CHANGE_WIFI_MULTICAST_STATE`, `ACCESS_WIFI_STATE`) | `android/app/*` | build **con aviso al usuario**; relanzar sin código (3,4 s) |
-| 3 | `shell()` elige backend: server propio si vive, si no Shizuku; canal `shellStatus` (`{backend, serverAlive, paired, secureSettings}`) | `MainActivity.kt`, `lib/claude.dart` | `android_shell` por el server; matar el server → cae a Shizuku |
+| 3 ✍️ | `shell()` elige backend: server propio si vive, si no Shizuku; canal `shellStatus` (`{backend, serverAlive, paired, secureSettings}`) | `MainActivity.kt`, `lib/claude.dart` | `android_shell` por el server; matar el server → cae a Shizuku |
 | 4 | UI en SYS: estado + botón EMPAREJAR (abre Ajustes y arranca `PairService`) + ARRANCAR/PARAR; pedir `POST_NOTIFICATIONS` | `lib/pages.dart` (SYS), `lib/ui.dart` | a mano; `PixelTile`, sin diálogos Material, colores de `Px` |
 | 5 | `install_apk`/`installBuiltApk` por stdin/`/data/local/tmp`; PERMISO SHIZUKU → "procesos fantasma" por el server | `lib/claude.dart`, `lib/files.dart`, `lib/terminal.dart` | instalar un APK de `/sdcard/Download` |
 | 6 | Medir reinicio / cambio de red / toggle (abajo) | `docs/shell-propio.md` | procedimiento abajo |
@@ -107,6 +107,16 @@ solo para `com.github.MuntashirAkon.*`: `spake2-java` es otro grupo y sin el reg
   y todavía no hay UI que arranque `PairService` (no es exportado, el shell no puede iniciarlo): se prueba con la UI del hito 4 (o un botón temporal en el hito 3).
   Tampoco pude verificar con `android_shell` el APK instalado (la tool devolvió `sh: null: inaccessible or not found`, probable server Shizuku caído tras reinstalar).
 - `MethodChannel shizuku` y `shell()` de `MainActivity` siguen intactos (hito 3).
+
+## Hito 3: escrito (2026-12-12), SIN COMPILAR NI PROBAR
+`MainActivity.kt` + `lib/claude.dart`. `flutter analyze && flutter test` OK (eso no compila el Kotlin: falta un build, con aviso al usuario).
+- `shellAuto(cmd)`: si `Auto.client(ctx)` existe, `exec` por el server; si falla la conexión, cae a Shizuku (`shell()` de antes, sin cambios). Sin ninguno → error `no-shizuku`
+  (mismo código que antes, así el texto de `claude.dart` no cambia). El método `shizuku` conserva nombre y firma `{code,out,err}`.
+- El protocolo del server es de una línea: un comando con `\n` va como `eval "$(echo <base64> | base64 -d)"` (equivale a `sh -c`). Sin probar con comandos multilínea reales.
+- Canales nuevos: `shellStatus` → `{backend: server|shizuku|none, serverAlive, paired (filesDir/adb.key), secureSettings}`; `shellPair` → `startForegroundService(PairService, mode=pair)`
+  (null = ok); `shellStart` → `Auto.run(ctx,"canal")` en hilo, bool. Dart: `shellStatus()`, `shellPair()`, `shellStart()`. Sin UI hasta el hito 4.
+- `android_shell` mostró hoy `sh: null` tras reinstalar, pero un rato después Shizuku anda (uid 2000, `shizuku_server` y `s6srv` vivos): fue pasajero.
+- Falta probar: emparejar (`shellPair` + notificación), `shellStart`, `android_shell` por el server, `__quit__` → cae a Shizuku.
 
 ## Bloqueo (resuelto en el hito 0; historia)
 El working tree tiene cambios sin commitear de otras sesiones en **todos** los archivos que este trabajo tiene que editar: `MainActivity.kt`,
