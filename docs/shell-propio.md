@@ -134,7 +134,7 @@ solo para `com.github.MuntashirAkon.*`: `spake2-java` es otro grupo y sin el reg
   si el comando falla, abre Descargas como antes.
 - TERMINAL > pasos: PERMISO SHIZUKU pasó a **PROCESOS FANTASMA**: exige `backend == server` en `shellStatus()` (si no, manda a SYS > SHELL PROPIO) y corre los `settings put`/`device_config` por `shizuku()` (= server).
   Ya no llama a `shizukuPermission`.
-- Falta: probar instalando un APK de `/sdcard/Download` (requiere compilar e instalar, con aviso).
+- **Compila** (`flutter build apk --debug`, 85 s, con el Kotlin de los hitos 3–5; no se instaló). Falta: instalarlo y probar emparejar, ARRANCAR, `android_shell` por el server e instalar un APK de `/sdcard/Download` (con aviso).
 
 ## Bloqueo (resuelto en el hito 0; historia)
 El working tree tiene cambios sin commitear de otras sesiones en **todos** los archivos que este trabajo tiene que editar: `MainActivity.kt`,
