@@ -30,7 +30,8 @@ android {
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        // Rama pc/shell-propio: las compilaciones se identifican como "Alfa N". pubspec exige semver, por eso va acá.
+        versionName = "Alfa 1"
     }
 
     buildTypes {
