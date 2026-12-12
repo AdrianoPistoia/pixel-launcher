@@ -26,7 +26,6 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
-import rikka.shizuku.Shizuku
 import java.io.File
 import java.util.Locale
 
@@ -268,7 +267,7 @@ class MainActivity : FlutterActivity() {
                         null
                     }.getOrElse { it.message ?: "no se pudo abrir" },
                 )
-                // Abre la app Descargas (por si no hay Shizuku para lanzar el instalador). null = ok
+                // Abre la app Descargas (por si el shell propio no está para lanzar el instalador). null = ok
                 "openDownloads" -> result.success(
                     runCatching {
                         startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -288,7 +287,6 @@ class MainActivity : FlutterActivity() {
                     startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
                     result.success(null)
                 }
-                "shizukuAlive" -> result.success(Shizuku.pingBinder())
                 // Trae Termux al frente (si su proceso murió, lo levanta)
                 "openTermux" -> result.success(
                     runCatching {
@@ -296,37 +294,25 @@ class MainActivity : FlutterActivity() {
                         null
                     }.getOrElse { it.message ?: "no se pudo abrir Termux" },
                 )
-                "shizukuPermission" -> when {
-                    !Shizuku.pingBinder() -> result.success(false)
-                    Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> result.success(true)
-                    else -> {
-                        await(result)
-                        Shizuku.requestPermission(SHIZUKU_PERMISSION)
-                    }
-                }
-                // Comando como usuario shell (uid 2000): server propio si vive, si no Shizuku. Devuelve {code, out, err}.
-                "shizuku" -> {
+                // Comando como usuario shell (uid 2000): por el server propio. Devuelve {code, out, err}.
+                "shell" -> {
                     val cmd = call.argument<String>("cmd")!!
                     Thread {
                         val out = runCatching { shellAuto(cmd) }
                         runOnUiThread {
                             out.fold(
                                 { result.success(it) },
-                                { result.error(if (it is NoShell) "no-shizuku" else "shizuku", it.message, null) },
+                                { result.error(if (it is NoShell) "no-shell" else "shell", it.message, null) },
                             )
                         }
                     }.start()
                 }
-                // {backend: server|shizuku|none, serverAlive, paired, secureSettings}
+                // {backend: server|none, serverAlive, paired, secureSettings}
                 "shellStatus" -> Thread {
                     val st = runCatching {
                         val alive = serverAlive()
                         mapOf(
-                            "backend" to when {
-                                alive -> "server"
-                                shizukuReady() -> "shizuku"
-                                else -> "none"
-                            },
+                            "backend" to if (alive) "server" else "none",
                             "serverAlive" to alive,
                             "paired" to File(filesDir, "adb.key").exists(),
                             "secureSettings" to (checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED),
@@ -473,15 +459,8 @@ class MainActivity : FlutterActivity() {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
-    private val shizukuListener = Shizuku.OnRequestPermissionResultListener { code, grant ->
-        if (code != SHIZUKU_PERMISSION) return@OnRequestPermissionResultListener
-        pending?.success(grant == PackageManager.PERMISSION_GRANTED)
-        pending = null
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Shizuku.addRequestPermissionResultListener(shizukuListener)
         // Plan B del reinicio: BOOT_COMPLETED no llega en este teléfono (medido, hito 6). El launcher se abre siempre
         // tras el boot, así que al abrir (una vez por proceso) relanza el server si hay clave ADB y no vive.
         if (!autoAbierto) {
@@ -494,7 +473,6 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        Shizuku.removeRequestPermissionResultListener(shizukuListener)
         tts?.shutdown()
         super.onDestroy()
     }
@@ -506,51 +484,22 @@ class MainActivity : FlutterActivity() {
         pending = null
     }
 
-    // ponytail: newProcess es privado desde la API 13 de Shizuku; si lo sacan, pasar a UserService.
-    private val newProcess by lazy {
-        Shizuku::class.java.getDeclaredMethod(
-            "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java,
-        ).apply { isAccessible = true }
-    }
-
     private class NoShell(msg: String) : Exception(msg)
-
-    private fun shizukuReady() = Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
 
     private fun serverAlive() = com.adrip.pixel_launcher.shell.Auto.client(this)?.alive() == true
 
-    /** Server propio si vive; si no, Shizuku. */
+    /** Comando por el server propio (uid 2000). Sin server, NoShell. */
     private fun shellAuto(cmd: String): Map<String, Any> {
         val c = com.adrip.pixel_launcher.shell.Auto.client(this)
-        if (c != null) {
-            // el protocolo del server es de una línea: los saltos van codificados y se evalúan igual que `sh -c`
-            val line = if ('\n' in cmd) {
-                "eval \"\$(echo ${android.util.Base64.encodeToString(cmd.toByteArray(), android.util.Base64.NO_WRAP)} | base64 -d)\""
-            } else cmd
-            val r = runCatching { c.exec(line) }
-            r.getOrNull()?.let { return mapOf("code" to it.code, "out" to it.out, "err" to it.err) }
-            if (!shizukuReady()) throw NoShell("Server propio caído (${r.exceptionOrNull()?.message}) y Shizuku no disponible")
+            ?: throw NoShell("Shell propio sin configurar: andá a SYS > SHELL PROPIO")
+        // el protocolo del server es de una línea: los saltos van codificados y se evalúan igual que `sh -c`
+        val line = if ('\n' in cmd) {
+            "eval \"\$(echo ${android.util.Base64.encodeToString(cmd.toByteArray(), android.util.Base64.NO_WRAP)} | base64 -d)\""
+        } else cmd
+        val r = runCatching { c.exec(line) }.getOrElse {
+            throw NoShell("Server propio caído (${it.message}): andá a SYS > SHELL PROPIO")
         }
-        if (!shizukuReady()) throw NoShell("Ni el server propio ni Shizuku están disponibles")
-        return shell(cmd)
-    }
-
-    private fun shell(cmd: String): Map<String, Any> {
-        val p = newProcess.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
-        p.outputStream.close()
-        // stdout y stderr en paralelo: si uno se llena y nadie lo lee, el comando se traba
-        var out = ""
-        var err = ""
-        val readers = listOf(
-            Thread { out = p.inputStream.bufferedReader().readText() },
-            Thread { err = p.errorStream.bufferedReader().readText() },
-        ).onEach { it.start() }
-        // waitFor(timeout) de ShizukuRemoteProcess llama exitValue(), que por binder llega como IllegalArgumentException y no se atrapa
-        val killer = Thread { runCatching { Thread.sleep(5 * 60_000L); p.destroy() } }.apply { isDaemon = true; start() }
-        p.waitFor()
-        killer.interrupt()
-        readers.forEach { it.join(2000) }
-        return mapOf("code" to runCatching { p.exitValue() }.getOrDefault(-1), "out" to out, "err" to err)
+        return mapOf("code" to r.code, "out" to r.out, "err" to r.err)
     }
 
     private fun widgetDone(ok: Boolean) {
@@ -566,7 +515,6 @@ class MainActivity : FlutterActivity() {
         const val PICK_WIDGET = 3
         const val CONFIGURE_WIDGET = 4
         const val TERMUX_PERMISSION = 5
-        const val SHIZUKU_PERMISSION = 6
         const val NOTIF_PERMISSION = 7
         const val RUN_COMMAND = "com.termux.permission.RUN_COMMAND"
         const val TERMUX = "/data/data/com.termux/files"

@@ -49,25 +49,6 @@ Future<void> _termux(List<String> args, {bool background = false}) async {
   if (err != null) throw err;
 }
 
-/// Si Shizuku no corre (Android lo mata por inactividad), abre su app para que arranque y espera
-/// hasta [wait] a que responda y vuelve al launcher. Devuelve si quedó vivo. Con wireless debugging
-/// puede hacer falta tocar "Iniciar" en Shizuku a mano (el aviso lo dice).
-Future<bool> ensureShizuku({Duration wait = const Duration(seconds: 12)}) async {
-  Future<bool> alive() async => await native.invokeMethod<bool>('shizukuAlive') == true;
-  if (await alive()) return true;
-  const pkg = 'moe.shizuku.privileged.api';
-  if (!store.apps.any((a) => a.packageName == pkg)) return false;
-  await store.launch(pkg);
-  final end = DateTime.now().add(wait);
-  var up = false;
-  while (!up && DateTime.now().isBefore(end)) {
-    await Future<void>.delayed(const Duration(milliseconds: 500));
-    up = await alive();
-  }
-  await native.invokeMethod<void>('toFront'); // sin esto Android no deja arrancar el servicio de Termux desde atrás
-  return up;
-}
-
 /// Arranca el puente en segundo plano (mata el anterior si había).
 Future<void> startBridge() async => _termux([
   '-c',
@@ -253,8 +234,6 @@ class Bridge extends ChangeNotifier {
     } else if (await connect()) {
       return;
     }
-    say('Despertando Shizuku…');
-    final shizukuUp = await ensureShizuku();
     say('Arrancando el puente en Termux…');
     await startBridge();
     // que start.sh llegue a matar el viejo: si no, conectamos con él justo antes de que muera
@@ -272,7 +251,6 @@ class Bridge extends ChangeNotifier {
         await Future<void>.delayed(const Duration(seconds: 1));
       }
     }
-    if (connected && !shizukuUp) say('Puente listo, pero Shizuku no arrancó: abrilo e iniciá el servicio.');
     if (!connected) say('No arrancó: ¿instalaste el entorno? Mirá ~/.pixel-bridge.out en Termux.');
   }
 
@@ -658,15 +636,15 @@ final _tools = [
   {
     'name': 'android_shell',
     'description':
-        'Corre un comando como usuario shell de Android vía Shizuku (settings, pm, cmd, dumpsys, am…). '
+        'Corre un comando como usuario shell de Android por el shell propio (settings, pm, cmd, dumpsys, am…). '
         'Devuelve code, out y err.',
     'inputSchema': _schema({'cmd': 'string'}, why: true),
   },
   {
     'name': 'install_apk',
     'description':
-        'Instala un APK con pm install -r vía Shizuku. Responde antes de instalar (instalar el launcher '
-        'lo cierra). La ruta tiene que estar en /sdcard: Shizuku no ve los archivos de Debian.',
+        'Instala un APK con pm install -r por el shell propio. Responde antes de instalar (instalar el launcher '
+        'lo cierra). La ruta tiene que estar en /sdcard: el shell no ve los archivos de Debian.',
     'inputSchema': _schema({'path': 'string'}, why: true),
   },
   {'name': 'apps', 'description': 'Apps instaladas, con cuántas veces se abrió cada una.', 'inputSchema': _schema({})},
@@ -825,7 +803,7 @@ Future<Map<String, Object>> _call(String name, Map args, Uri from) async {
   try {
     text = switch (name) {
       'approve' => await _approve(args, from),
-      'android_shell' => jsonEncode(await shizuku('${args['cmd']}')),
+      'android_shell' => jsonEncode(await runShell('${args['cmd']}')),
       'install_apk' => _install('${args['path']}'),
       'apps' => jsonEncode([
         for (final a in store.byUse) {'name': a.name, 'package': a.packageName, 'opens': store.uses(a.packageName)},
@@ -842,8 +820,8 @@ Future<Map<String, Object>> _call(String name, Map args, Uri from) async {
     };
   } on PlatformException catch (e) {
     error = true;
-    text = e.code == 'no-shizuku'
-        ? 'Shizuku no está corriendo o no autorizó al launcher (pestaña TERMINAL → PERMISO SHIZUKU).'
+    text = e.code == 'no-shell'
+        ? 'El shell propio no está andando: andá a SYS > SHELL PROPIO y arrancalo.'
         : e.message ?? e.code;
   } catch (e) {
     error = true;
@@ -857,10 +835,10 @@ Future<Map<String, Object>> _call(String name, Map args, Uri from) async {
   };
 }
 
-/// Comando como usuario shell vía Shizuku: {code, out, err}.
-Future<Map?> shizuku(String cmd) => native.invokeMethod<Map>('shizuku', {'cmd': cmd});
+/// Comando como usuario shell por el server propio: {code, out, err}.
+Future<Map?> runShell(String cmd) => native.invokeMethod<Map>('shell', {'cmd': cmd});
 
-/// Estado del shell: {backend: server|shizuku|none, serverAlive, paired, secureSettings}.
+/// Estado del shell: {backend: server|none, serverAlive, paired, secureSettings}.
 Future<Map?> shellStatus() => native.invokeMethod<Map>('shellStatus');
 
 /// Arranca PairService (modo pair). null = ok, si no el mensaje de error.
@@ -891,7 +869,7 @@ const installLog = '/data/local/tmp/pixel-install.log';
 
 String _install(String path) {
   // primero responde: si el APK es el launcher, instalarlo lo mata
-  Future.delayed(const Duration(seconds: 1), () => shizuku(installCmd(path))).catchError((_) => null);
+  Future.delayed(const Duration(seconds: 1), () => runShell(installCmd(path))).catchError((_) => null);
   return 'Instalando $path en 1 s.';
 }
 

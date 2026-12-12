@@ -335,7 +335,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
   final scroll = ScrollController();
   int seen = 0; // eventos ya mostrados: si llegan más, baja al final
   bool todosOpen = true; // el panel de tareas del chat, desplegado o solo la barra
-  bool showSteps = false; // los pasos de instalación con el puente andando (LOGIN, Shizuku…)
+  bool showSteps = false; // los pasos de instalación con el puente andando (LOGIN…)
 
   @override
   void initState() {
@@ -420,7 +420,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
             return bridge.say('Primero arrancá el server propio en SYS > SHELL PROPIO.');
           }
           // Android 13+: el ajuste; Android 12: el límite (GMS lo puede pisar al rato)
-          final r = await shizuku(
+          final r = await runShell(
             'settings put global settings_enable_monitor_phantom_procs false; '
             'device_config put activity_manager max_phantom_processes 2147483647',
           );
@@ -1578,7 +1578,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                   _usage();
                 },
               ),
-              // modo auto: el MCP permite todo sin preguntar (incluye instalar apps y Shizuku)
+              // modo auto: el MCP permite todo sin preguntar (incluye instalar apps)
               gap(
                 PixelTile(
                   label: auto ? 'AUTO: SÍ' : 'AUTO: NO',

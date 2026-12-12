@@ -70,14 +70,6 @@
         <receiver android:name=".shell.BootReceiver" android:exported="true">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
         </receiver>
-        <!-- Shizuku le pasa su binder al launcher por acá. -->
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku"
-            android:multiprocess="false"
-            android:enabled="true"
-            android:exported="true"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
         <!-- Archivos que genera Claude: se copian al caché y se abren con otras apps. -->
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -101,7 +93,6 @@
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
         <package android:name="com.termux"/>
-        <package android:name="moe.shizuku.privileged.api"/>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE"/>
         </intent>

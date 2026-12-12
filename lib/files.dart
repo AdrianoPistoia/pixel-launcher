@@ -340,12 +340,12 @@ class _PreviewState extends State<_Preview> {
 /// Si no se puede, abre la app Descargas para que lo toque ahí.
 Future<void> installBuiltApk(String path) async {
   try {
-    final r = await shizuku(installCmd(path));
+    final r = await runShell(installCmd(path));
     if (r?['code'] == 0) {
       bridge.say('Instalando ${baseName(path)}…');
       // si el APK no es el launcher, el resultado se alcanza a leer
       await Future.delayed(const Duration(seconds: 6));
-      final log = await shizuku('cat $installLog');
+      final log = await runShell('cat $installLog');
       final out = '${log?['out']}'.trim();
       if (out.isNotEmpty) bridge.say(out);
       return;

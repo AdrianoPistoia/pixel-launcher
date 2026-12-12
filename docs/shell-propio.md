@@ -59,7 +59,7 @@ El spike deja el token en `SharedPreferences` y lo pasa por argv. Para producci�
 | 4 ✍️ | UI en SYS: estado + botón EMPAREJAR (abre Ajustes y arranca `PairService`) + ARRANCAR/PARAR; pedir `POST_NOTIFICATIONS` | `lib/pages.dart` (SYS), `lib/ui.dart` | a mano; `PixelTile`, sin diálogos Material, colores de `Px` |
 | 5 ✍️ | `install_apk`/`installBuiltApk` por stdin/`/data/local/tmp`; PERMISO SHIZUKU → "procesos fantasma" por el server | `lib/claude.dart`, `lib/files.dart`, `lib/terminal.dart` | instalar un APK de `/sdcard/Download` |
 | 6 ✅ | Medir reinicio / cambio de red / toggle (abajo) | `docs/shell-propio.md` | procedimiento abajo |
-| 7 | Tras (6) OK: sacar Shizuku (deps, provider, `ensureShizuku`, textos) | varios | `flutter analyze && flutter test` |
+| 7 ✍️ | Sacar Shizuku: deps, provider, `<queries>`, proguard, `ensureShizuku`, listener de permiso, fallback de `shell()`. Canal `shizuku` → `shell` (error `no-shell`), Dart `shizuku()` → `runShell()`; `shizukuAlive`/`shizukuPermission` eliminados; `shellStatus.backend` ahora `server\|none`. Sin server: «andá a SYS > SHELL PROPIO». Las tools MCP (`android_shell`, `install_apk`) no cambian | varios | `flutter analyze && flutter test` OK; falta compilar e instalar (split-per-abi arm64) y probar `android_shell` por el server |
 
 Las pruebas Dart de la UI/estado van en `test/` (ya hay `test/claude_test.dart`); lo nativo se prueba en el teléfono. Abrir apps sigue por `store.launch`
 (este trabajo no abre apps salvo el atajo a Ajustes, que es un `Intent` de sistema, no una app del usuario).
@@ -180,3 +180,8 @@ Repetir abriendo el launcher (plan B si el FGS se rechazó). **(b) Red:** con se
   `connectTls=true (+7370 ms)` → `lanzado … ver=2002` → `server ok=true TOTAL 9496 ms`. Captura de SYS: Backend server, Server vivo sí, Emparejado sí, WRITE_SECURE_SETTINGS sí.
   Sin pedir código, con un solo `connectTls` (sin reintentos). Otra vez ninguna línea `BOOT recibido` (2 reinicios medidos sin `BOOT_COMPLETED`). Una apertura con el server ya vivo (03:11:45): `vivo y al día (+18 ms)`.
   Queda sin medir: (b) cambio de Wi-Fi/AP y que `adb_wifi_enabled` se apague solo sin reiniciar.
+
+## Hito 7: Shizuku fuera (2026-12-12, escrito; analyze+test OK, sin compilar ni probar en el teléfono)
+- Eliminado: deps `dev.rikka.shizuku`, `ShizukuProvider`, `<package moe.shizuku.privileged.api>`, `proguard-rules.pro` (solo tenía la regla de Shizuku y no estaba referenciado), `newProcess` por reflexión, `shell()` de Shizuku, `ensureShizuku` y su aviso en `connectOrStart`.
+- `shellAuto` solo usa el server propio; errores `NoShell` con el texto «andá a SYS > SHELL PROPIO». `android_shell` e `install_apk` muestran ese mensaje si no hay server.
+- Pendiente: compilar, instalar, probar `android_shell`/`install_apk` por el server; y las 2 mediciones de red del hito 6 (cambio de Wi-Fi/AP, toggle sin reiniciar).
