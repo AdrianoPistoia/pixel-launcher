@@ -313,3 +313,9 @@ escribe el código en la notificación); y un reinicio para el boot.
 - **Relanzar el server sin código, sin reinicio: MEDIDO OK.** Con el server muerto y `adb_wifi_enabled=0`, `Auto.run` lo reenciende, `connectTls` conecta (+1,2 s)
   y el server vuelve vivo en **3,4 s en total**, sin intervención. Ojo: el log muestra dos corridas simultáneas (`AUTO[accion]` y `AUTO[boot]`); la de `boot` no tengo explicado qué la disparó.
 - **Pendiente (necesita al usuario):** reinicio real del teléfono (¿llega BOOT_COMPLETED, FGS desde boot, Wi-Fi a tiempo?), `pairsvc` con "Olvidar" previo, cambio de red.
+
+### Medido: emparejado por notificación (2026-12-12, 00:20–00:21)
+- Tras "Olvidar" todas las autorizaciones, `connectTls` lanzó `AdbPairingRequiredException` (el revocado exige código de nuevo: **MEDIDO**).
+- **Pairing por notificación RemoteInput: MEDIDO OK.** El servicio halló el puerto por NSD y publicó la notificación; el usuario escribió el código ahí y `pair=true` en **136 ms**, sin volver a la app.
+  La notificación tardó 48 s en publicarse porque dependió de cuándo el usuario abrió el diálogo de código (el puerto solo se anuncia con el diálogo abierto).
+- Hallazgo de ROM: en este equipo, tras `force-stop` + abrir la app, **llega BOOT_COMPLETED** (se logueó 23 veces). Hizo que el modo `auto` pisara la búsqueda de emparejado (corregido). No es un reinicio real: el boot real sigue sin medir.
