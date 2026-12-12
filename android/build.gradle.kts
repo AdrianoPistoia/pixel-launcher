@@ -2,8 +2,8 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        // libadb-android y sun-security-android (solo ese grupo, para no abrir el resto a JitPack)
-        maven("https://jitpack.io") { content { includeGroup("com.github.MuntashirAkon") } }
+        // libadb-android y sun-security-android (solo los grupos de ese autor, para no abrir el resto a JitPack)
+        maven("https://jitpack.io") { content { includeGroupByRegex("com\\.github\\.MuntashirAkon.*") } }
     }
 }
 
