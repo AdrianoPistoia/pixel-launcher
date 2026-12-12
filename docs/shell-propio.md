@@ -176,3 +176,7 @@ Repetir abriendo el launcher (plan B si el FGS se rechazó). **(b) Red:** con se
 - Sin Wi-Fi caído en ninguna medición (`wifi=true` siempre): (b) cambio de red sigue sin medir.
 - **Plan B escrito y compilado, SIN PROBAR:** `MainActivity.onCreate` lanza `Auto.run(ctx,"abrir")` en un hilo, una vez por proceso, si existe `filesDir/adb.key`. APK: Descargas/`pixel-launcher-hito6-arm64.apk`.
   Prueba: reiniciar, abrir el launcher SIN tocar ARRANCAR, y leer en `shell.log` `AUTO[abrir] … TOTAL … ms` y si el server quedó vivo.
+- **Plan B MEDIDO (2026-12-12, `shell.log`, reinicio ≈03:12, `uptime` 3 min a las 03:16):** al abrir el launcher tras el reinicio, sin tocar nada: `AUTO[abrir] inicio adb_wifi_enabled=0 … wifi=true` → `put adb_wifi_enabled=1 -> true` →
+  `connectTls=true (+7370 ms)` → `lanzado … ver=2002` → `server ok=true TOTAL 9496 ms`. Captura de SYS: Backend server, Server vivo sí, Emparejado sí, WRITE_SECURE_SETTINGS sí.
+  Sin pedir código, con un solo `connectTls` (sin reintentos). Otra vez ninguna línea `BOOT recibido` (2 reinicios medidos sin `BOOT_COMPLETED`). Una apertura con el server ya vivo (03:11:45): `vivo y al día (+18 ms)`.
+  Queda sin medir: (b) cambio de Wi-Fi/AP y que `adb_wifi_enabled` se apague solo sin reiniciar.
