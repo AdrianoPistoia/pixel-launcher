@@ -24,8 +24,10 @@ public class PairService extends Service {
         nm.createNotificationChannel(new NotificationChannel(CH, "Emparejado", NotificationManager.IMPORTANCE_HIGH));
         String mode = i == null ? "pair" : i.getStringExtra("mode");
         startForeground(1, base("S1 ADB", "modo " + mode).build(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        if ("auto".equals(mode)) {
-            new Thread(() -> { Auto.run(this, "boot"); stopSelf(); }).start();
+        if ("auto".equals(mode) && dl != null) {
+            Auto.log(this, "PAIRSVC ignoro modo auto: ya hay búsqueda de emparejado en curso");
+        } else if ("auto".equals(mode)) {
+            new Thread(() -> { Auto.run(this, "boot"); if (dl == null) stopSelf(); }).start();
         } else if (i != null && i.getBooleanExtra("reply", false)) {
             android.os.Bundle r = RemoteInput.getResultsFromIntent(i);
             final String code = r == null ? "" : String.valueOf(r.getCharSequence("code")).trim();
