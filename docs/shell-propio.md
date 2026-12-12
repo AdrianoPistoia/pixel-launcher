@@ -58,7 +58,7 @@ El spike deja el token en `SharedPreferences` y lo pasa por argv. Para producci�
 | 3 ✍️ | `shell()` elige backend: server propio si vive, si no Shizuku; canal `shellStatus` (`{backend, serverAlive, paired, secureSettings}`) | `MainActivity.kt`, `lib/claude.dart` | `android_shell` por el server; matar el server → cae a Shizuku |
 | 4 ✍️ | UI en SYS: estado + botón EMPAREJAR (abre Ajustes y arranca `PairService`) + ARRANCAR/PARAR; pedir `POST_NOTIFICATIONS` | `lib/pages.dart` (SYS), `lib/ui.dart` | a mano; `PixelTile`, sin diálogos Material, colores de `Px` |
 | 5 ✍️ | `install_apk`/`installBuiltApk` por stdin/`/data/local/tmp`; PERMISO SHIZUKU → "procesos fantasma" por el server | `lib/claude.dart`, `lib/files.dart`, `lib/terminal.dart` | instalar un APK de `/sdcard/Download` |
-| 6 ⏳ | Medir reinicio / cambio de red / toggle (abajo) | `docs/shell-propio.md` | procedimiento abajo |
+| 6 ✅ | Medir reinicio / cambio de red / toggle (abajo) | `docs/shell-propio.md` | procedimiento abajo |
 | 7 | Tras (6) OK: sacar Shizuku (deps, provider, `ensureShizuku`, textos) | varios | `flutter analyze && flutter test` |
 
 Las pruebas Dart de la UI/estado van en `test/` (ya hay `test/claude_test.dart`); lo nativo se prueba en el teléfono. Abrir apps sigue por `store.launch`
