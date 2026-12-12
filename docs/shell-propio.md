@@ -159,3 +159,7 @@ Repetir abriendo el launcher (plan B si el FGS se rechazó). **(b) Red:** con se
 **(c) Toggle:** anotar `settings get global adb_wifi_enabled` antes/después de reinicio, cambio de red y modo avión; ver en `shell.log` si `Auto.run` lo reencendió.
 - **(a) Reportado por el usuario (2026-12-12, sin logs):** apagó y prendió el teléfono, abrió Termux (no el launcher) y "el puente funcionó sin Shizuku". `uptime` confirmó reinicio reciente (2 min).
   NO verificado por mí: `android_shell` respondió "Shizuku no está corriendo" justo después, y no pude leer `shell.log`/`pxshell.log` desde el proot (uid 10612). Faltan: `BOOT_COMPLETED`, FGS desde boot, reintentos de `connectTls`, tiempo hasta que vuelve el server, y (b) y (c).
+- **(a)/(c) Observado por el usuario tras reiniciar (captura 02:33, SYS recién abierto el launcher):** Backend none, Server vivo no, Emparejado sí, WRITE_SECURE_SETTINGS **no**. La depuración inalámbrica
+  estaba APAGADA tras el reinicio y eso bloqueaba el arranque del server; al activarla a mano, el intento de arranque que estaba pendiente **sí corrió** y el server quedó vivo.
+  Conclusión (observada, sin logs): el reinicio apaga `adb_wifi_enabled` y, sin `WRITE_SECURE_SETTINGS` (el launcher no lo tiene: se lo daba el server, que murió), el launcher no puede reencenderlo solo;
+  hay que activar la depuración inalámbrica a mano tras cada reinicio. Pendiente decidir: que el launcher pida/otorgue `WRITE_SECURE_SETTINGS` cuando el server esté vivo (`pm grant`) para poder reencender el toggle.
