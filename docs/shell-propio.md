@@ -174,3 +174,5 @@ Repetir abriendo el launcher (plan B si el FGS se rechazó). **(b) Red:** con se
 - **`WRITE_SECURE_SETTINGS` sobrevive al reinicio y resuelve el toggle:** sin el permiso (02:33:54) `put adb_wifi_enabled=1` falló con `SecurityException` y `connectTls` reintentó 7 veces ~80 s hasta que el usuario lo activó a mano (TOTAL 80596 ms);
   con el permiso (02:52:09, tras reiniciar) `put -> true`, `connectTls=true` a los 2,9 s y server vivo en **5,0 s** (TOTAL 5047 ms), sin tocar nada más que ARRANCAR.
 - Sin Wi-Fi caído en ninguna medición (`wifi=true` siempre): (b) cambio de red sigue sin medir.
+- **Plan B escrito y compilado, SIN PROBAR:** `MainActivity.onCreate` lanza `Auto.run(ctx,"abrir")` en un hilo, una vez por proceso, si existe `filesDir/adb.key`. APK: Descargas/`pixel-launcher-hito6-arm64.apk`.
+  Prueba: reiniciar, abrir el launcher SIN tocar ARRANCAR, y leer en `shell.log` `AUTO[abrir] … TOTAL … ms` y si el server quedó vivo.
