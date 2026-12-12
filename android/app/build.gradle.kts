@@ -50,4 +50,6 @@ flutter {
 dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    // TTS neuronal sin red (solo Piper). Va la 1.12.x: la 2.0 sacó espeak de Piper. El AAR se baja a mano (docs/terminal.md)
+    implementation(files("libs/sherpa-onnx-1.12.40.aar"))
 }

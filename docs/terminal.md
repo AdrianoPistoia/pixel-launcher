@@ -164,3 +164,15 @@ abrir el launcher aunque todavía no hayas escrito nada. El dato llega en cada t
 - Remote control no se puede combinar con `-p` (es del `claude` interactivo): el chat pixel ocupa su lugar.
 - Pendiente: `PushNotification` no muestra nada en `-p`; haría falta una notificación nativa (Kotlin + permiso
   POST_NOTIFICATIONS).
+
+## Voz (TTS)
+
+Botón **VOZ: SÍ/NO** en el chat (`"voice": true` en la config de la pestaña). Con la voz prendida:
+
+- `send` lleva `voice: true` y el puente agrega al mensaje (no al system prompt: se prende y apaga sin reiniciar `claude`) un
+  bloque `<voz>…</voz>` que pide 1 a 3 oraciones, sin markdown ni rutas ni código. La historia lo saca (`unvoice`), así el chat
+  no lo muestra. Subió `VERSION` del puente a 9.
+- Al llegar el `result` del turno, `lib/tts.dart` toma el texto del último turno (`lastReply`), lo limpia (`cleanForSpeech`:
+  código, URLs, rutas, markdown, emojis), lo corta a 600 caracteres y lo lee con el `TextToSpeech` de Android (canal nativo
+  `ttsSpeak`/`ttsStop` en `MainActivity.kt`, español rioplatense si el motor lo tiene). DETENER o apagar la voz callan.
+- Hace falta un motor de voz instalado (el de Google viene en el Pixel). El manifest declara `TTS_SERVICE` en `<queries>`.

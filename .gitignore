@@ -45,3 +45,6 @@ app.*.map.json
 /android/app/release
 
 .claude/settings.local.json
+
+# sherpa-onnx (TTS neuronal): se baja con docs/terminal.md → Voz
+android/app/libs/*.aar
