@@ -306,3 +306,10 @@ Marcas: **MEDIDA** (corrí algo en este teléfono), **VERIFICADA EN FUENTE** (le
 Instalar encima (sin desinstalar, para conservar la clave); abrir la app una vez; luego yo hago `pm grant … WRITE_SECURE_SETTINGS` y
 `POST_NOTIFICATIONS`, y pruebo: `wifi 0`/`wifi 1` + `connect`; `auto` con el server matado; `pairsvc` (con "Olvidar" previo, el usuario
 escribe el código en la notificación); y un reinicio para el boot.
+
+### Medido con el APK nuevo (2026-12-12)
+- **WRITE_SECURE_SETTINGS dado una vez con `pm grant`: MEDIDO OK.** La app apaga y enciende `adb_wifi_enabled` (0→1) con `Settings.Global.putInt`; `connectTls` reconecta sin código (185 ms).
+  Hizo falta declarar también `ACCESS_NETWORK_STATE` (sin eso `Auto` crasheaba con SecurityException).
+- **Relanzar el server sin código, sin reinicio: MEDIDO OK.** Con el server muerto y `adb_wifi_enabled=0`, `Auto.run` lo reenciende, `connectTls` conecta (+1,2 s)
+  y el server vuelve vivo en **3,4 s en total**, sin intervención. Ojo: el log muestra dos corridas simultáneas (`AUTO[accion]` y `AUTO[boot]`); la de `boot` no tengo explicado qué la disparó.
+- **Pendiente (necesita al usuario):** reinicio real del teléfono (¿llega BOOT_COMPLETED, FGS desde boot, Wi-Fi a tiempo?), `pairsvc` con "Olvidar" previo, cambio de red.
