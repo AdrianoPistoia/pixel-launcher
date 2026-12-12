@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alfa 2: reemplazar Termux y proot</title>
+<style>
+  :root{--bg:#0b1620;--card:#12232f;--line:#24465a;--fg:#e6f4fa;--dim:#8fb0c0;--acc:#38d4f0;--ok:#4be08a;--warn:#f0b43a;--bad:#f06a5a}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 ui-monospace,Menlo,Consolas,monospace;padding:20px;max-width:980px;margin-inline:auto}
+  h1{font-size:1.6rem;margin:.2em 0;color:var(--acc)}
+  h2{font-size:1.15rem;margin:2em 0 .6em;color:var(--acc);border-bottom:2px solid var(--line);padding-bottom:.3em}
+  p.sub{color:var(--dim);margin-top:0}
+  .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+  .card{background:var(--card);border:2px solid var(--line);padding:14px}
+  .card h3{margin:0 0 .4em;font-size:1rem;color:var(--fg)}
+  .n{display:inline-block;background:var(--acc);color:#04202a;padding:0 .5em;margin-right:.4em;font-weight:bold}
+  .dim{color:var(--dim)}
+  table{width:100%;border-collapse:collapse;font-size:.88rem}
+  th,td{border:2px solid var(--line);padding:8px;vertical-align:top;text-align:left}
+  th{background:#0f1d28;color:var(--acc)}
+  .tag{display:inline-block;padding:0 .5em;font-weight:bold;font-size:.8rem;color:#04202a}
+  .t-ok{background:var(--ok)}.t-warn{background:var(--warn)}.t-bad{background:var(--bad)}
+  tr.pick td{background:#10303a}
+  .bar{display:flex;height:22px;border:2px solid var(--line);margin:4px 0 10px}
+  .bar span{display:block}
+  .flow{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin:10px 0}
+  .step{flex:1 1 200px;background:var(--card);border:2px solid var(--line);padding:10px}
+  .arrow{align-self:center;color:var(--acc);font-size:1.4rem}
+  .box{border-left:6px solid var(--warn);background:var(--card);padding:10px 14px;margin:12px 0}
+  .box.ok{border-color:var(--ok)}
+  ul{padding-left:1.2em;margin:.4em 0}
+  .q{counter-increment:q}
+  .q::before{content:counter(q) ". ";color:var(--acc);font-weight:bold}
+  .qs{counter-reset:q}
+  small{color:var(--dim)}
+</style>
+</head>
+<body>
+
+<h1>Alfa 2: ¿cómo dejamos de depender de Termux y proot?</h1>
+<p class="sub">Conclusión de la charla del 2026-12-12. Basado en <code>termux/bridge.js</code>, <code>termux/setup.sh</code> y <code>spikes/termux/README.md</code>. Nada de esto está medido todavía: son hipótesis.</p>
+
+<h2>1. Qué necesitamos de verdad</h2>
+<p class="dim">Hoy Termux + proot resuelve tres cosas distintas con la misma herramienta pesada.</p>
+<div class="grid">
+  <div class="card"><h3><span class="n">1</span>Correr Claude Code</h3>
+    Lo central. <code>bridge.js</code> hace <code>spawn('claude', ['-p', …])</code> y habla por stream-json. Incluye sesiones, herramientas, MCP y login Pro/Max.</div>
+  <div class="card"><h3><span class="n">2</span>Un entorno de trabajo</h3>
+    bash, git, ripgrep, node, curl, gh. Lo que Claude usa para trabajar sobre archivos.</div>
+  <div class="card"><h3><span class="n">3</span>Compilar el launcher</h3>
+    JDK, Android SDK y Flutter. Lo más pesado, y solo sale <code>build apk --debug</code> en arm64. <b>Es opcional.</b></div>
+</div>
+
+<h2>2. Opciones</h2>
+<table>
+  <tr><th>Opción</th><th>Idea</th><th>Costo</th><th>Qué se pierde</th></tr>
+  <tr><td><b>A.</b> Seguir con Termux + proot</td><td>Lo de hoy</td><td><span class="tag t-ok">0</span></td><td>Dos apps, <code>allow-external-apps</code>, F-Droid, fricción de instalación.</td></tr>
+  <tr><td><b>B.</b> proot propio</td><td>Empaquetar proot y bajar Debian</td><td><span class="tag t-bad">ALTO</span></td><td>Depende de W^X y SELinux (S1/S2). ~300 MB de rootfs y mantener un userland.</td></tr>
+  <tr class="pick"><td><b>C.</b> Claude como binario nativo</td><td>Correr <code>claude</code> empaquetado como <code>.so</code> o vía <code>linker64</code>, sin Debian</td><td><span class="tag t-warn">MEDIO</span></td><td>Sin glibc puede no arrancar. Sin Linux, Claude pierde bash/git/rg normales.</td></tr>
+  <tr class="pick"><td><b>D.</b> El shell propio como entorno</td><td>Claude opera sobre Android real (uid 2000): <code>pm</code>, <code>am</code>, <code>settings</code>, <code>/sdcard</code></td><td><span class="tag t-ok">BAJO</span></td><td>Faltan git, node, rg. Toybox es limitado.</td></tr>
+  <tr><td><b>E.</b> Claude remoto</td><td>El launcher habla con un puente en la PC o un servidor</td><td><span class="tag t-ok">BAJO</span></td><td>Depende de la red y de la PC prendida. Contradice la autonomía.</td></tr>
+  <tr><td><b>F.</b> API directa</td><td>El launcher implementa su propio agente</td><td><span class="tag t-bad">MUY ALTO</span></td><td>Reimplementar herramientas, sesiones, MCP, permisos. Se pierde Claude Code.</td></tr>
+</table>
+<p><small>Filas resaltadas: las que conviene probar primero.</small></p>
+
+<h2>3. Costo relativo (orientativo)</h2>
+<div class="dim">A · Termux + proot</div><div class="bar"><span style="width:2%;background:var(--ok)"></span></div>
+<div class="dim">D · shell propio como entorno</div><div class="bar"><span style="width:15%;background:var(--ok)"></span></div>
+<div class="dim">C · binario nativo (una tarde de spike)</div><div class="bar"><span style="width:35%;background:var(--warn)"></span></div>
+<div class="dim">B · proot propio</div><div class="bar"><span style="width:75%;background:var(--bad)"></span></div>
+<div class="dim">F · API directa</div><div class="bar"><span style="width:100%;background:var(--bad)"></span></div>
+<p><small>Barras estimadas a ojo, no medidas.</small></p>
+
+<h2>4. Lectura de costo/beneficio</h2>
+<div class="box"><b>Armar proot propio (B) es la peor relación costo/beneficio.</b> Reimplementamos <code>proot-distro</code>, que ya funciona, para ahorrar una app y un permiso. El beneficio real es de instalación y fricción, no de capacidad.</div>
+<div class="box ok"><b>El punto que decide todo es C.</b> Si el binario de Claude Code corre solo, el punto 1 queda resuelto sin proot ni rootfs. bash/git/rg pueden venir del shell propio (D) o de binarios estáticos. Compilar el launcher queda como extra, y ahí Termux puede seguir como <b>módulo opcional</b>.</div>
+
+<h2>5. Plan propuesto</h2>
+<div class="flow">
+  <div class="step"><b>1. Spike barato</b><br>Probar S1 y C juntos: meter un binario de prueba y el de <code>claude</code> como <code>.so</code> con targetSdk 36 en Android 16. Medir peso y si arranca sin glibc.</div>
+  <div class="arrow">→</div>
+  <div class="step"><b>2a. Si C anda</b><br>Arrancar <code>claude</code> desde el launcher y reemplazar <code>bridge.js</code>. Después cubrir bash/git/rg (D o binarios estáticos).</div>
+  <div class="arrow">/</div>
+  <div class="step"><b>2b. Si no anda</b><br>Recién ahí S2 (proot empaquetado), sabiendo que es el camino caro.</div>
+  <div class="arrow">→</div>
+  <div class="step"><b>3. Decidir</b><br>Si compilar el launcher en el teléfono es requisito o lujo.</div>
+</div>
+
+<h2>6. Preguntas abiertas</h2>
+<div class="qs">
+  <p class="q"><b>¿Compilar el launcher desde el teléfono es imprescindible</b> o puede quedar como módulo opcional?</p>
+  <p class="q"><b>¿Qué molesta más de Termux hoy:</b> instalarlo, los permisos o depender de F-Droid? Define si vale pagar el costo de B.</p>
+  <p class="q"><b>¿Te sirve que Claude opere sobre Android real</b> (shell uid 2000) en vez de un Debian aislado, aunque pierda algunas herramientas de Linux?</p>
+</div>
+
+<h2>7. Riesgos conocidos</h2>
+<ul>
+  <li><b>W^X (Android 10+):</b> con targetSdk 36 no se pueden ejecutar binarios de <code>files/</code>; solo los empaquetados en el APK como librerías nativas.</li>
+  <li><b>Licencias:</b> proot es GPL-2.0 y termux-app GPLv3. Revisar antes de empaquetar.</li>
+  <li><b>Procesos fantasma:</b> sigue haciendo falta el ajuste; ahora lo cubre el shell propio (PROCESOS FANTASMA) más el servicio <code>KeepAlive</code>.</li>
+</ul>
+
+</body>
+</html>
