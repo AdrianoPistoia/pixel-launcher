@@ -1,0 +1,76 @@
+# Shell propio (reemplazo de Shizuku): plan de integración
+
+Estado: **solo plan** (2026-12-12). No hay código en `lib/` ni `android/` todavía; ver "Bloqueo" abajo.
+Origen de todo lo medido: `spikes/shizuku/README.md` (secciones Estado y "Sin código de emparejado") y `spikes/shizuku/tools/RUNBOOK.md`.
+Código de referencia: `spikes/shizuku/s1-adb/app/src/main/java/ar/spike/adb/` (`Server`, `Mgr`, `Auto`, `PairService`, `BootReceiver`).
+
+## Qué reemplaza
+Hoy Shizuku da un solo servicio: `shell()` en `MainActivity.kt` (`sh -c` como uid 2000 → `{code,out,err}`), expuesto al Dart como el método
+`shizuku` (`shizuku()` en `lib/claude.dart:861`). Lo usan `android_shell` (MCP), `install_apk` (`lib/claude.dart:~867`), `installBuiltApk`
+(`lib/files.dart`) y PERMISO SHIZUKU (`lib/terminal.dart:~413`). **Truco para tocar poco:** el método de canal `shizuku` conserva su nombre y
+firma, y por dentro elige backend (server propio → Shizuku). Ningún llamador en Dart cambia salvo la UI de estado.
+
+## Diseño (todo medido en el spike salvo lo marcado)
+1. **Server** Java (no Kotlin: en `app_process` no hay stdlib de Kotlin) en `android/app/src/main/java/com/adrip/pixel_launcher/shell/Server.java`,
+   lanzado con `(CLASSPATH=<apk> setsid nohup app_process /system/bin --nice-name=pxshell …Server <puerto> >log 2>&1 </dev/null &); sleep 2`.
+   Sobrevive a ADB y a la app, anda en modo avión, 7 ms info / 44 ms comando. No sobrevive al reinicio.
+2. **Cliente ADB** `AdbBridge` (libadb-android 3.1.1 bajo Apache-2.0 + sun-security-android + conscrypt): `pair`, `connectTls`, clave/cert en
+   `filesDir`. Solo para *lanzar* el server; los comandos van por el server, no por ADB.
+3. **Emparejado una vez** por `PairService` (FGS `specialUse`, notificación con `RemoteInput`), atajo a Ajustes con
+   `ACTION_APPLICATION_DEVELOPMENT_SETTINGS` + `:settings:fragment_args_key=toggle_adb_wireless`.
+4. **Relanzar sin código** (`Auto.run`): con `WRITE_SECURE_SETTINGS` reenciende `adb_wifi_enabled`, `connectTls`, relanza (3,4 s medidos).
+   El permiso se lo da el propio server una vez: `pm grant com.adrip.pixel_launcher android.permission.WRITE_SECURE_SETTINGS`.
+5. **Instalar APK:** `install_apk`/`installBuiltApk` pasan a `cat <apk> | pm install -r -d -S <tamaño>` (o `cp` a `/data/local/tmp`): arregla el
+   fallo actual de SELinux con rutas en `/sdcard` (medido también con Shizuku).
+
+## Cambios al diseño del spike (seguridad)
+El spike deja el token en `SharedPreferences` y lo pasa por argv. Para producción:
+- **Token efímero por lanzamiento**, no persistente: el launcher genera uno nuevo cada vez que lanza el server y lo guarda en prefs privadas
+  (`allowBackup=false`; hoy el manifest del launcher no lo declara: agregarlo). Se pasa al server por **variable de entorno**
+  (`PXTOKEN=… app_process …`), no por argv (argv lo ve cualquier `ps` con permisos; el entorno solo el mismo uid/root). Comparar en tiempo constante.
+- **Verificar el UID del cliente** además del token, y que sea el del launcher (se pasa por env `PXUID`). Dos opciones, a medir en este orden:
+  1. `LocalServerSocket` (abstracto) + `LocalSocket.getPeerCredentials().getUid()` (SO_PEERCRED). **Hipótesis sin medir:** SELinux podría
+     negar `connectto` de `untrusted_app` a un socket del dominio `shell`; el TCP loopback sí está medido OK, el socket unix no.
+  2. Si (1) falla: seguir con TCP 127.0.0.1 y que el server busque el puerto origen del cliente en `/proc/net/tcp6` (columna uid, la llena el
+     kernel, no se falsifica) y rechace si no es el UID del launcher. **Hipótesis sin medir:** que el shell pueda leer `/proc/net/tcp6` en Android 16.
+- **Versión en `__info__`** (`versionCode` del APK): si el server vivo es de otro build, el launcher lo apaga (`__quit__`) y lanza el nuevo.
+  Sin esto, tras actualizar el launcher queda corriendo código del APK viejo (el archivo reemplazado sigue mapeado).
+- Log del server en `/data/local/tmp` con `chmod 600` y sin el token. Puerto aleatorio, máx. de conexiones y timeout de comando (hoy ilimitado).
+- **APK de release** para el uso diario: hoy `release` firma con la clave debug (`android/app/build.gradle.kts`, TODO): definir un keystore propio
+  antes (si no, reinstalar desde otra máquina exige desinstalar y se pierde el emparejado). Con debug `run-as` lee el token, pero solo lo
+  invoca el shell, que ya es uid 2000; el riesgo real es otra app con el token, y eso lo cubren el UID y el token efímero.
+- Herramienta `tools/s6.py` del proot deja de poder hablar con el server (otro UID): para pruebas, build debug con `PXUID` extra permitido.
+  Nunca en release.
+
+## Hitos (cada uno: `flutter analyze && flutter test`, commit chico, push)
+| # | Hito | Archivos | Cómo se prueba |
+|---|---|---|---|
+| 0 | **Tree limpio**: resolver el bloqueo (abajo) | — | `git status` |
+| 1 | `Server.java` con token+UID+versión, y `ShellClient` (Kotlin: conecta, manda, parsea `code/out/err`) | `android/.../shell/*` | test JVM del parser; server real con `app_process` desde `android_shell` |
+| 2 | `AdbBridge`+`PairService`+`BootReceiver`+`Auto` portados; deps y repo JitPack en gradle; permisos en el manifest (`WRITE_SECURE_SETTINGS`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `CHANGE_WIFI_MULTICAST_STATE`, `ACCESS_WIFI_STATE`) | `android/app/*` | build **con aviso al usuario**; relanzar sin código (3,4 s) |
+| 3 | `shell()` elige backend: server propio si vive, si no Shizuku; canal `shellStatus` (`{backend, serverAlive, paired, secureSettings}`) | `MainActivity.kt`, `lib/claude.dart` | `android_shell` por el server; matar el server → cae a Shizuku |
+| 4 | UI en SYS: estado + botón EMPAREJAR (abre Ajustes y arranca `PairService`) + ARRANCAR/PARAR; pedir `POST_NOTIFICATIONS` | `lib/pages.dart` (SYS), `lib/ui.dart` | a mano; `PixelTile`, sin diálogos Material, colores de `Px` |
+| 5 | `install_apk`/`installBuiltApk` por stdin/`/data/local/tmp`; PERMISO SHIZUKU → "procesos fantasma" por el server | `lib/claude.dart`, `lib/files.dart`, `lib/terminal.dart` | instalar un APK de `/sdcard/Download` |
+| 6 | Medir reinicio / cambio de red / toggle (abajo) | `docs/shell-propio.md` | procedimiento abajo |
+| 7 | Tras (6) OK: sacar Shizuku (deps, provider, `ensureShizuku`, textos) | varios | `flutter analyze && flutter test` |
+
+Las pruebas Dart de la UI/estado van en `test/` (ya hay `test/claude_test.dart`); lo nativo se prueba en el teléfono. Abrir apps sigue por `store.launch`
+(este trabajo no abre apps salvo el atajo a Ajustes, que es un `Intent` de sistema, no una app del usuario).
+
+## Sin medir (hay que medirlo; no se afirma nada)
+- **(a) Reinicio real.** Procedimiento: build con el hito 2, abrir una vez, emparejar, verificar `s6`/server vivo, **reiniciar**; al volver (sin abrir la app)
+  leer `filesDir/*.log` y `ps -A | grep pxshell`. Anotar: ¿llegó `BOOT_COMPLETED` (el spike vio que *sin reinicio* llega tras force-stop+abrir, 23 veces)?,
+  ¿Android 16 permitió el FGS `specialUse` desde boot?, ¿había Wi-Fi a tiempo y cuántos reintentos de `connectTls`?, ¿volvió el server solo y en cuánto?
+  Si el FGS desde boot se rechaza, el plan B es relanzar al primer abrir el launcher (es el launcher: se abre siempre tras el boot).
+- **(b) Cambio de red Wi-Fi.** `dumpsys adb` muestra la autorización atada al BSSID del AP (medido). Falta: conectarse a otra red/AP y ver si `connectTls`
+  pide código otra vez (`AdbPairingRequiredException`). Mientras el server esté vivo no importa; solo afecta al relanzar.
+- **(c) ¿`adb_wifi_enabled` se apaga solo?** Instantánea de hoy (2026-12-12): vale `1`, server `pxshell`/`s6srv` vivo (pid 16247). Una foto no prueba nada:
+  hace falta que `Auto`/el launcher registre el valor cada vez que abre y en los cambios de red. Por eso `Auto.run` ya lo reenciende si lo encuentra en 0.
+
+## Bloqueo actual (por qué esto es solo un plan)
+El working tree tiene cambios sin commitear de otras sesiones en **todos** los archivos que este trabajo tiene que editar: `MainActivity.kt`,
+`AndroidManifest.xml`, `android/app/build.gradle.kts`, `lib/claude.dart`, `lib/files.dart`, `lib/terminal.dart`, `lib/pages.dart`, `lib/ui.dart` y
+`docs/features.md`. Se pidió no tocarlos, así que no se editó ninguno (y `git pull --rebase` no se puede correr con el tree sucio; `origin/main` no
+tiene commits nuevos, así que no hacía falta). Los hitos 1–2 podrían empezar en archivos nuevos, pero no se compilan ni se prueban sin gradle de
+todo el proyecto, y no se compila sin avisar. Cuando esas sesiones commitseen, se arranca por el hito 1. Falta además actualizar el estado en
+`docs/features.md` (fila "Independizarse de Shizuku y de Termux"): se hace en el hito 0/1, cuando el archivo esté limpio.
