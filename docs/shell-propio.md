@@ -4,6 +4,13 @@ Estado: **solo plan** (2026-12-12). No hay código en `lib/` ni `android/` todav
 Origen de todo lo medido: `spikes/shizuku/README.md` (secciones Estado y "Sin código de emparejado") y `spikes/shizuku/tools/RUNBOOK.md`.
 Código de referencia: `spikes/shizuku/s1-adb/app/src/main/java/ar/spike/adb/` (`Server`, `Mgr`, `Auto`, `PairService`, `BootReceiver`).
 
+## Versionado por hitos (Alfa)
+`versionName` ya no es semver en las compilaciones de esta línea: **"Alfa N"** marca un hito de independencia, no una compilación.
+- **Alfa 1** = el launcher deja de depender de Shizuku (esta rama, `pc/shell-propio`; Shizuku queda solo como respaldo hasta medir el reinicio).
+- **Alfa 2** = deja de depender de Termux. Los siguientes números, sin definir todavía.
+- No hay +1 por compilación: el número solo cambia al cumplir el hito. Las compilaciones anteriores a la rama conservan su `0.x.y`, así se distinguen.
+- Vive en `android/app/build.gradle.kts` (`versionName`); `versionCode` sigue saliendo de `pubspec.yaml`.
+
 ## Qué reemplaza
 Hoy Shizuku da un solo servicio: `shell()` en `MainActivity.kt` (`sh -c` como uid 2000 → `{code,out,err}`), expuesto al Dart como el método
 `shizuku` (`shizuku()` en `lib/claude.dart:861`). Lo usan `android_shell` (MCP), `install_apk` (`lib/claude.dart:~867`), `installBuiltApk`
