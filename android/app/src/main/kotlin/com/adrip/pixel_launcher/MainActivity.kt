@@ -339,6 +339,31 @@ class MainActivity : FlutterActivity() {
                         null
                     }.getOrElse { it.message ?: "no se pudo iniciar PairService" },
                 )
+                // Abre Ajustes de depuración inalámbrica (resalta el toggle). null = ok
+                "shellSettings" -> result.success(
+                    runCatching {
+                        startActivity(
+                            Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                                .putExtra(":settings:fragment_args_key", "toggle_adb_wireless")
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        null
+                    }.getOrElse { it.message ?: "no se pudo abrir Ajustes" },
+                )
+                // Apaga el server propio (__quit__). true si contestó bye.
+                "shellStop" -> Thread {
+                    val ok = runCatching { com.adrip.pixel_launcher.shell.Auto.client(this)?.quit() == true }
+                    runOnUiThread { ok.fold({ result.success(it) }, { result.error("shellStop", it.message, null) }) }
+                }.start()
+                // POST_NOTIFICATIONS (Android 13+): true si está concedido
+                "notifPermission" -> {
+                    if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+                        result.success(true)
+                    } else {
+                        await(result)
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), NOTIF_PERMISSION)
+                    }
+                }
                 // Lanza o actualiza el server por ADB. true si quedó vivo.
                 "shellStart" -> Thread {
                     val ok = runCatching { com.adrip.pixel_launcher.shell.Auto.run(this, "canal") }
@@ -465,7 +490,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != TERMUX_PERMISSION) return
+        if (requestCode != TERMUX_PERMISSION && requestCode != NOTIF_PERMISSION) return
         pending?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         pending = null
     }
@@ -531,6 +556,7 @@ class MainActivity : FlutterActivity() {
         const val CONFIGURE_WIDGET = 4
         const val TERMUX_PERMISSION = 5
         const val SHIZUKU_PERMISSION = 6
+        const val NOTIF_PERMISSION = 7
         const val RUN_COMMAND = "com.termux.permission.RUN_COMMAND"
         const val TERMUX = "/data/data/com.termux/files"
     }

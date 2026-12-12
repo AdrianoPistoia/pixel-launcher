@@ -869,6 +869,15 @@ Future<String?> shellPair() => native.invokeMethod<String>('shellPair');
 /// Lanza o actualiza el server por ADB (bloquea unos segundos). true = quedó vivo.
 Future<bool> shellStart() async => await native.invokeMethod<bool>('shellStart') == true;
 
+/// Abre Ajustes de depuración inalámbrica. null = ok, si no el mensaje de error.
+Future<String?> shellSettings() => native.invokeMethod<String>('shellSettings');
+
+/// Apaga el server propio (`__quit__`). true = contestó bye.
+Future<bool> shellStop() async => await native.invokeMethod<bool>('shellStop') == true;
+
+/// Pide POST_NOTIFICATIONS (la notificación del emparejado la necesita). true = concedido.
+Future<bool> notifPermission() async => await native.invokeMethod<bool>('notifPermission') == true;
+
 String _install(String path) {
   // primero responde: si el APK es el launcher, instalarlo lo mata
   Future.delayed(

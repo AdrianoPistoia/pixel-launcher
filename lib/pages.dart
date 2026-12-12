@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:installed_apps/installed_apps.dart';
 
 import 'apps.dart';
+import 'claude.dart' show shellStatus, shellPair, shellStart, shellStop, shellSettings, notifPermission;
 import 'files.dart';
 import 'gu.dart';
 import 'pad.dart';
@@ -191,6 +192,8 @@ class SystemPage extends StatelessWidget {
         const SizedBox(height: 4),
         PixelTile(label: 'Copiar datos de uso', onTap: copyUsage),
         const SizedBox(height: 16),
+        const ShellPanel(),
+        const SizedBox(height: 16),
         Text('PIXEL LAUNCHER v0.2', style: Px.text.copyWith(color: Px.dimText)),
       ],
     );
@@ -203,6 +206,104 @@ class SystemPage extends StatelessWidget {
           alignment: Alignment.centerRight,
           child: FractionallySizedBox(widthFactor: 0.78, child: menu),
         ),
+      ],
+    );
+  }
+}
+
+/// Estado y control del shell propio (server uid 2000 lanzado por ADB inalámbrico): backend, emparejado,
+/// WRITE_SECURE_SETTINGS, y botones EMPAREJAR / ARRANCAR / PARAR. Se refresca al volver de Ajustes.
+class ShellPanel extends StatefulWidget {
+  const ShellPanel({super.key});
+
+  @override
+  State<ShellPanel> createState() => _ShellPanelState();
+}
+
+class _ShellPanelState extends State<ShellPanel> with WidgetsBindingObserver {
+  Map? _st;
+  String? _busy; // texto mientras corre una acción larga
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final st = await shellStatus().catchError((_) => null);
+    if (mounted) setState(() => _st = st);
+  }
+
+  Future<void> _run(String msg, Future<String?> Function() job) async {
+    setState(() => _busy = msg);
+    final err = await job().catchError((e) => '$e');
+    if (err != null) InstalledApps.toast(err, true);
+    if (!mounted) return;
+    setState(() => _busy = null);
+    await _refresh();
+  }
+
+  Future<String?> _pair() async {
+    if (!await notifPermission()) return 'Sin permiso de notificaciones: el código se escribe ahí';
+    final e = await shellPair();
+    if (e != null) return e;
+    InstalledApps.toast('En Ajustes: Vincular con código y escribilo en la notificación', true);
+    return shellSettings();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final st = _st;
+    final alive = st?['serverAlive'] == true;
+    final paired = st?['paired'] == true;
+    final secure = st?['secureSettings'] == true;
+    final backend = st?['backend'] ?? '…';
+    Widget line(String k, bool? ok, [String? v]) => Text(
+      '$k: ${v ?? (ok == true ? 'sí' : 'no')}',
+      style: Px.text.copyWith(color: ok == true ? Px.accent : Px.dimText),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('SHELL PROPIO', style: Px.text.copyWith(color: Px.fg)),
+        const SizedBox(height: 4),
+        line('Backend', backend != 'none', '$backend'),
+        line('Server vivo', alive),
+        line('Emparejado', paired),
+        line('WRITE_SECURE_SETTINGS', secure),
+        if (_busy != null) Text(_busy!, style: Px.text.copyWith(color: Px.dimText)),
+        const SizedBox(height: 4),
+        PixelTile(
+          label: paired ? 'Emparejar de nuevo' : 'EMPAREJAR',
+          onTap: _busy != null ? null : () => _run('Esperando el código…', _pair),
+        ),
+        const SizedBox(height: 4),
+        PixelTile(
+          label: alive ? 'Reiniciar server' : 'ARRANCAR server',
+          onTap: _busy != null || !paired
+              ? null
+              : () => _run('Lanzando server…', () async => await shellStart() ? null : 'No quedó vivo: ¿Wi-Fi y depuración inalámbrica activas?'),
+        ),
+        if (alive) ...[
+          const SizedBox(height: 4),
+          PixelTile(
+            label: 'PARAR server',
+            onTap: _busy != null ? null : () => _run('Parando…', () async => await shellStop() ? null : 'No contestó'),
+          ),
+        ],
       ],
     );
   }
