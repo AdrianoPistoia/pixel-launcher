@@ -30,6 +30,8 @@ import rikka.shizuku.Shizuku
 import java.io.File
 import java.util.Locale
 
+@Volatile private var autoAbierto = false
+
 class MainActivity : FlutterActivity() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -480,6 +482,15 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Shizuku.addRequestPermissionResultListener(shizukuListener)
+        // Plan B del reinicio: BOOT_COMPLETED no llega en este teléfono (medido, hito 6). El launcher se abre siempre
+        // tras el boot, así que al abrir (una vez por proceso) relanza el server si hay clave ADB y no vive.
+        if (!autoAbierto) {
+            autoAbierto = true
+            if (java.io.File(filesDir, "adb.key").exists()) {
+                val ctx = applicationContext
+                Thread { runCatching { com.adrip.pixel_launcher.shell.Auto.run(ctx, "abrir") } }.start()
+            }
+        }
     }
 
     override fun onDestroy() {
