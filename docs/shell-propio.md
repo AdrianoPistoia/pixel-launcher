@@ -1,6 +1,6 @@
 # Shell propio (reemplazo de Shizuku): plan de integración
 
-Estado (2026-12-12): **hito 1 hecho** (server + cliente + test, medido en el teléfono). Hitos 2–7 pendientes. Ver "Hito 1: medido" abajo.
+Estado (2026-12-12): **hitos 1 y 2 hechos** (el 2 compila e instala; relanzado sin código SIN PROBAR, ver "Hito 2"). Hitos 3–7 pendientes.
 Origen de todo lo medido: `spikes/shizuku/README.md` (secciones Estado y "Sin código de emparejado") y `spikes/shizuku/tools/RUNBOOK.md`.
 Código de referencia: `spikes/shizuku/s1-adb/app/src/main/java/ar/spike/adb/` (`Server`, `Mgr`, `Auto`, `PairService`, `BootReceiver`).
 
@@ -54,7 +54,7 @@ El spike deja el token en `SharedPreferences` y lo pasa por argv. Para producci�
 |---|---|---|---|
 | 0 ✅ | **Tree limpio**: resolver el bloqueo (abajo) | — | `git status` |
 | 1 ✅ | `Server.java` con token+UID+versión, y `ShellClient` (Kotlin: conecta, manda, parsea `code/out/err`) | `android/.../shell/*` | test JVM del parser; server real con `app_process` desde `android_shell` |
-| 2 | `AdbBridge`+`PairService`+`BootReceiver`+`Auto` portados; deps y repo JitPack en gradle; permisos en el manifest (`WRITE_SECURE_SETTINGS`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `CHANGE_WIFI_MULTICAST_STATE`, `ACCESS_WIFI_STATE`) | `android/app/*` | build **con aviso al usuario**; relanzar sin código (3,4 s) |
+| 2 ✅ | `AdbBridge`+`PairService`+`BootReceiver`+`Auto` portados; deps y repo JitPack en gradle; permisos en el manifest (`WRITE_SECURE_SETTINGS`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `CHANGE_WIFI_MULTICAST_STATE`, `ACCESS_WIFI_STATE`) | `android/app/*` | build **con aviso al usuario**; relanzar sin código (3,4 s) |
 | 3 | `shell()` elige backend: server propio si vive, si no Shizuku; canal `shellStatus` (`{backend, serverAlive, paired, secureSettings}`) | `MainActivity.kt`, `lib/claude.dart` | `android_shell` por el server; matar el server → cae a Shizuku |
 | 4 | UI en SYS: estado + botón EMPAREJAR (abre Ajustes y arranca `PairService`) + ARRANCAR/PARAR; pedir `POST_NOTIFICATIONS` | `lib/pages.dart` (SYS), `lib/ui.dart` | a mano; `PixelTile`, sin diálogos Material, colores de `Px` |
 | 5 | `install_apk`/`installBuiltApk` por stdin/`/data/local/tmp`; PERMISO SHIZUKU → "procesos fantasma" por el server | `lib/claude.dart`, `lib/files.dart`, `lib/terminal.dart` | instalar un APK de `/sdcard/Download` |
@@ -92,6 +92,21 @@ Archivos: `android/.../shell/Server.java`, `android/.../shell/ShellClient.kt`, t
 - Lanzamiento esperado (hito 2/3): `(PXTOKEN=.. PXUID=<uid launcher> PXVER=<versionCode> PXLOG=/data/local/tmp/pxshell.log CLASSPATH=<apk> setsid nohup
   app_process /system/bin --nice-name=pxshell com.adrip.pixel_launcher.shell.Server <puerto> >/dev/null 2>&1 </dev/null &); sleep 2`. El puerto lo elige el launcher.
 - El server `s6srv` del spike no se tocó.
+
+## Hito 2: hecho (2026-12-12)
+Archivos: `android/app/src/main/java/com/adrip/pixel_launcher/shell/{AdbBridge,Auto,PairService,BootReceiver}.java` (portados de `Mgr/Auto/PairService/BootReceiver` del spike),
+manifest (6 permisos + `PairService` + `BootReceiver` + `allowBackup=false`), gradle (libadb-android 3.1.1, sun-security-android 1.1, conscrypt 2.5.3, annotation; JitPack
+solo para `com.github.MuntashirAkon.*`: `spake2-java` es otro grupo y sin el regex el build falla con "Could not find spake2-android").
+- **Compila** (`flutter build apk --debug`, 55 s) e **instala**; `flutter analyze && flutter test` OK. Solo un aviso de API deprecada en `PairService`.
+- **Seguridad respecto al spike:** `Auto.lanzar` genera token (32 bytes, hex) y puerto (libre en loopback, elegido por el launcher) NUEVOS en cada lanzamiento, los guarda en prefs `pxshell`
+  (con `commit()` antes de lanzar) y pasa `PXTOKEN`/`PXUID`(= `Process.myUid()`)/`PXVER`(= versionCode)/`PXLOG=/data/local/tmp/pxshell.log` por entorno; nada de token en argv del server.
+  Límite: el comando `sh -c` que va por ADB sí lleva el token en su línea de comandos los ~2 s que dura (solo lo ve uid 2000/root). `pkill -x pxshell` antes de lanzar evita servers huérfanos cuyo token se perdió (no toca `s6srv`).
+- **Versión:** `Auto.run` = si no hay server → lanzar; si hay de otro versionCode → `ShellClient.ensureVersion(ver, relaunch=lanzar)`. API pública: `Auto.client(ctx)`, `Auto.run(ctx, why)` (bloquea: hilo aparte), `Auto.versionCode(ctx)`.
+- Log del lado launcher: `filesDir/shell.log` (chmod 600). Clave ADB `filesDir/adb.key`/`adb.crt`.
+- **SIN PROBAR en el teléfono:** emparejar y relanzar en ~3,4 s. El paquete es el mismo del launcher, pero la clave ADB es NUEVA (el spike tenía otro paquete), así que hace falta emparejar una vez
+  y todavía no hay UI que arranque `PairService` (no es exportado, el shell no puede iniciarlo): se prueba con la UI del hito 4 (o un botón temporal en el hito 3).
+  Tampoco pude verificar con `android_shell` el APK instalado (la tool devolvió `sh: null: inaccessible or not found`, probable server Shizuku caído tras reinstalar).
+- `MethodChannel shizuku` y `shell()` de `MainActivity` siguen intactos (hito 3).
 
 ## Bloqueo (resuelto en el hito 0; historia)
 El working tree tiene cambios sin commitear de otras sesiones en **todos** los archivos que este trabajo tiene que editar: `MainActivity.kt`,
