@@ -310,10 +310,13 @@ class MainActivity : FlutterActivity() {
                 // {backend: server|none, serverAlive, paired, secureSettings}
                 "shellStatus" -> Thread {
                     val st = runCatching {
-                        val alive = serverAlive()
+                        val info = com.adrip.pixel_launcher.shell.Auto.client(this)?.info()
+                        val alive = info != null
                         mapOf(
                             "backend" to if (alive) "server" else "none",
                             "serverAlive" to alive,
+                            "uid" to info?.uid,
+                            "pid" to info?.pid,
                             "paired" to File(filesDir, "adb.key").exists(),
                             "secureSettings" to (checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED),
                         )
@@ -485,8 +488,6 @@ class MainActivity : FlutterActivity() {
     }
 
     private class NoShell(msg: String) : Exception(msg)
-
-    private fun serverAlive() = com.adrip.pixel_launcher.shell.Auto.client(this)?.alive() == true
 
     /** Comando por el server propio (uid 2000). Sin server, NoShell. */
     private fun shellAuto(cmd: String): Map<String, Any> {

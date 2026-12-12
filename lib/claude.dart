@@ -838,7 +838,7 @@ Future<Map<String, Object>> _call(String name, Map args, Uri from) async {
 /// Comando como usuario shell por el server propio: {code, out, err}.
 Future<Map?> runShell(String cmd) => native.invokeMethod<Map>('shell', {'cmd': cmd});
 
-/// Estado del shell: {backend: server|none, serverAlive, paired, secureSettings}.
+/// Estado del shell: {backend: server|none, serverAlive, uid, pid, paired, secureSettings}.
 Future<Map?> shellStatus() => native.invokeMethod<Map>('shellStatus');
 
 /// Arranca PairService (modo pair). null = ok, si no el mensaje de error.

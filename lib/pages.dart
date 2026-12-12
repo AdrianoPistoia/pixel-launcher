@@ -282,6 +282,7 @@ class _ShellPanelState extends State<ShellPanel> with WidgetsBindingObserver {
         const SizedBox(height: 4),
         line('Backend', backend != 'none', '$backend'),
         line('Server vivo', alive),
+        if (alive) line('UID', st?['uid'] == 2000, '${st?['uid']} (pid ${st?['pid']})'),
         line('Emparejado', paired),
         line('WRITE_SECURE_SETTINGS', secure),
         if (_busy != null) Text(_busy!, style: Px.text.copyWith(color: Px.dimText)),
