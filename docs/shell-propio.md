@@ -163,3 +163,5 @@ Repetir abriendo el launcher (plan B si el FGS se rechazó). **(b) Red:** con se
   estaba APAGADA tras el reinicio y eso bloqueaba el arranque del server; al activarla a mano, el intento de arranque que estaba pendiente **sí corrió** y el server quedó vivo.
   Conclusión (observada, sin logs): el reinicio apaga `adb_wifi_enabled` y, sin `WRITE_SECURE_SETTINGS` (el launcher no lo tiene: se lo daba el server, que murió), el launcher no puede reencenderlo solo;
   hay que activar la depuración inalámbrica a mano tras cada reinicio. Pendiente decidir: que el launcher pida/otorgue `WRITE_SECURE_SETTINGS` cuando el server esté vivo (`pm grant`) para poder reencender el toggle.
+- **WRITE_SECURE_SETTINGS (2026-12-12):** `pm grant com.adrip.pixel_launcher android.permission.WRITE_SECURE_SETTINGS` por el server propio: `granted=true` (medido). El usuario reporta que "todo funcionó bien" (sin detalle: no verificado si el panel pasó a `sí` ni si sobrevive a un reinicio).
+  Falta medir: tras reiniciar, ¿el permiso sigue y el launcher reenciende solo la depuración inalámbrica y arranca el server?
