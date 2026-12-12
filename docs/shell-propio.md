@@ -165,3 +165,12 @@ Repetir abriendo el launcher (plan B si el FGS se rechazó). **(b) Red:** con se
   hay que activar la depuración inalámbrica a mano tras cada reinicio. Pendiente decidir: que el launcher pida/otorgue `WRITE_SECURE_SETTINGS` cuando el server esté vivo (`pm grant`) para poder reencender el toggle.
 - **WRITE_SECURE_SETTINGS (2026-12-12):** `pm grant com.adrip.pixel_launcher android.permission.WRITE_SECURE_SETTINGS` por el server propio: `granted=true` (medido). El usuario reporta que "todo funcionó bien" (sin detalle: no verificado si el panel pasó a `sí` ni si sobrevive a un reinicio).
   Falta medir: tras reiniciar, ¿el permiso sigue y el launcher reenciende solo la depuración inalámbrica y arranca el server?
+
+### Hito 6: MEDIDO desde `files/shell.log` (2026-12-12, vía `run-as` por el server propio; reinicio ≈02:51, `uptime` 6 min a las 02:57)
+- **(a) `BOOT_COMPLETED` NO llegó:** `shell.log` (41 líneas, todo el día) no tiene ni una línea `BOOT recibido` ni `BOOT no pudo iniciar…`, y `PairService` no arrancó en el boot. Como `Auto.log` es lo primero que hace el receiver,
+  el receiver no se ejecutó (o se bloqueó antes: probable "inicio automático" del OEM RedMagic/Nubia; la causa exacta NO está medida). `logcat` ya no tenía rastro del boot. Estado del paquete: `stopped=false`.
+  Al no llegar el broadcast, no se pudo medir FGS `specialUse` desde boot ni los reintentos de `connectTls` en boot. **Plan B vigente:** relanzar al abrir el launcher. Hoy NO existe: `shellStart` solo se llama desde el botón ARRANCAR.
+- **(c) `adb_wifi_enabled` vuelve a 0 tras el reinicio** (02:52:09 y 02:45:27: `inicio adb_wifi_enabled=0`). No se midió que se apague solo con el teléfono encendido (falta registrar en cambios de red).
+- **`WRITE_SECURE_SETTINGS` sobrevive al reinicio y resuelve el toggle:** sin el permiso (02:33:54) `put adb_wifi_enabled=1` falló con `SecurityException` y `connectTls` reintentó 7 veces ~80 s hasta que el usuario lo activó a mano (TOTAL 80596 ms);
+  con el permiso (02:52:09, tras reiniciar) `put -> true`, `connectTls=true` a los 2,9 s y server vivo en **5,0 s** (TOTAL 5047 ms), sin tocar nada más que ARRANCAR.
+- Sin Wi-Fi caído en ninguna medición (`wifi=true` siempre): (b) cambio de red sigue sin medir.
