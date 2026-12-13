@@ -432,25 +432,22 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
               'Carga el puente de esta versión del launcher. Corta las sesiones; siguen con el próximo mensaje.',
               () => bridge.connectOrStart(restart: true),
             )
-          : ('CONECTAR', 'Conecta con el puente en Termux; si no está corriendo, lo arranca.', bridge.connectOrStart),
+          : (
+              'CONECTAR',
+              'Conecta con claude sin Termux: hace falta el server propio (SYS) y claude instalado (el paso de abajo).',
+              bridge.connectOwn,
+            ),
       (
         'INSTALAR CLAUDE (SIN TERMUX)',
         'Baja claude (~330 MB) y las libs glibc a $pixelRoot, con verificación sha256. Una sola vez; necesita el server propio.',
         installer.start,
       ),
-      ('INSTALAR ENTORNO', 'Debian, node, git y Claude Code dentro de Termux. Una sola vez.', setupTermux),
       (
-        'INSTALAR TOOLCHAIN',
-        'Lo anterior más JDK, Android SDK y Flutter, para compilar el launcher acá.',
-        () => setupTermux(toolchain: true),
-      ),
-      (
-        'LOGIN (SIN TERMUX)',
+        'LOGIN',
         'Abre el navegador para entrar con tu cuenta de Claude y te pide pegar el código que muestra.',
         () async => bridge.say(await claudeLogin(context)),
       ),
       ('LOGOUT', 'Cierra la sesión de Claude en este teléfono.', () async => bridge.say(await claudeLogout())),
-      ('LOGIN (TERMUX)', 'Abre Claude en Termux para hacer /login con tu cuenta.', loginClaude),
       (
         'PROCESOS FANTASMA',
         'Apaga el límite de procesos de Android 12+ (si no, corta las sesiones largas). '
@@ -469,6 +466,21 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
         },
       ),
     ];
+    // Módulo opcional (Termux): compilar el launcher en el teléfono y el puente viejo. Nada de esto hace falta para usar claude.
+    final optional = [
+      (
+        'CONECTAR PUENTE DE TERMUX',
+        'Conecta con el puente en Termux; si no está corriendo, lo arranca (necesita Termux con allow-external-apps=true).',
+        bridge.connectOrStart,
+      ),
+      ('INSTALAR ENTORNO (TERMUX)', 'Debian, node, git y Claude Code dentro de Termux. Una sola vez.', setupTermux),
+      (
+        'INSTALAR TOOLCHAIN (TERMUX)',
+        'Lo anterior más JDK, Android SDK y Flutter, para compilar el launcher acá.',
+        () => setupTermux(toolchain: true),
+      ),
+      ('LOGIN (TERMUX)', 'Abre Claude en Termux para hacer /login con tu cuenta.', loginClaude),
+    ];
     return ListView(
       padding: const EdgeInsets.only(right: Px.unit * 2, bottom: Px.unit * 2),
       children: [
@@ -476,10 +488,17 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
           PixelTile(label: '< VOLVER', onTap: () => setState(() => showSteps = false)),
           const SizedBox(height: 8),
         ],
-        _hint('Antes: Termux de F-Droid con allow-external-apps=true, y el server propio (SYS).'),
+        _hint('Hace falta el server propio andando (SYS > SHELL PROPIO). Termux es opcional (abajo).'),
         for (final (i, (label, about, action)) in steps.indexed) ...[
           const SizedBox(height: 8),
           PixelTile(autofocus: i == 0, label: label, onTap: () => _run(action)),
+          _hint(about),
+        ],
+        const SizedBox(height: 16),
+        _hint('— MÓDULO OPCIONAL: TERMUX (compilar en el teléfono) —'),
+        for (final (label, about, action) in optional) ...[
+          const SizedBox(height: 8),
+          PixelTile(label: label, onTap: () => _run(action)),
           _hint(about),
         ],
         const SizedBox(height: 8),

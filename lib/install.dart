@@ -99,6 +99,7 @@ class Installer extends ChangeNotifier {
       await check();
       if (version == null) throw 'claude no arranca después de instalar';
       _set('LISTO: $version');
+      bridge.connect().ignore(); // ya se puede usar: engine propio, sin tocar CONECTAR
     } catch (e) {
       error = '$e';
       _set('ERROR');

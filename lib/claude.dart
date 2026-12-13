@@ -254,6 +254,13 @@ class Bridge extends ChangeNotifier {
     }
   }
 
+  /// Conecta por el engine propio (sin Termux). Si no se puede, dice qué falta; nunca lanza Termux.
+  Future<void> connectOwn() async {
+    say('Conectando…');
+    if (await connect()) return;
+    say('No conecté: instalá claude (INSTALAR CLAUDE) y arrancá el server propio en SYS > SHELL PROPIO.');
+  }
+
   /// Conecta; si el puente no corre (o [restart], para cargar un bridge.js nuevo), lo arranca en
   /// Termux y espera hasta 15 s. Reiniciar corta las sesiones; se retoman con el próximo mensaje.
   Future<void> connectOrStart({bool restart = false}) async {
