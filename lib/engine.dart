@@ -489,7 +489,9 @@ class Engine {
 
   Future<void> _git(Map<String, dynamic> m) async {
     final cwd = realCwd('${m['cwd'] ?? ''}');
-    Future<Map?> git(String args) => runShell('git -C ${sq(cwd)} $args 2>&1');
+    // el git propio de pixel (no hay git en el PATH del shell de Android); safe.directory porque el repo puede ser de otro uid
+    final g = 'HOME=$pixelRoot/home $pixelRoot/bin/git -c "safe.directory=*" -C ${sq(cwd)}';
+    Future<Map?> git(String args) => runShell('$g $args 2>&1');
     void fail(String e) => emit({'op': 'git', 'req': m['req'], 'error': e});
     final show = m['show'];
     if (show != null) {
@@ -511,9 +513,9 @@ class Engine {
     final ref = m['ref'];
     final scope = ref is String && RegExp(r'^[\w][\w./@+-]*$').hasMatch(ref) ? ref : '--all';
     final st = await git('status -sb'), lg = await git('log --graph --decorate --oneline --all -n 60');
-    final gr = await runShell('git -C ${sq(cwd)} log $scope --date-order -n $n --format=${sq(gitLogFormat)} 2>/dev/null');
+    final gr = await runShell('$g log $scope --date-order -n $n --format=${sq(gitLogFormat)} 2>/dev/null');
     final br = await runShell(
-      "git -C ${sq(cwd)} for-each-ref --format='%(refname:short)' refs/heads refs/remotes 2>/dev/null",
+      "$g for-each-ref --format='%(refname:short)' refs/heads refs/remotes 2>/dev/null",
     );
     emit({
       'op': 'git',
