@@ -11,6 +11,7 @@ import 'claude.dart' show shellStatus, shellPair, shellStart, shellStop, shellSe
 import 'files.dart';
 import 'gu.dart';
 import 'pad.dart';
+import 'stats_panel.dart';
 import 'tabs.dart';
 import 'ui.dart';
 
@@ -200,6 +201,8 @@ class SystemPage extends StatelessWidget {
             InstalledApps.toast(msg, true);
           },
         ),
+        const SizedBox(height: 16),
+        const StatsPanel(),
         const SizedBox(height: 16),
         const ShellPanel(),
         const SizedBox(height: 16),

@@ -12,6 +12,7 @@ import 'engine.dart';
 import 'install.dart';
 import 'pad.dart';
 import 'projects.dart';
+import 'stats.dart';
 import 'tabs.dart';
 import 'tts.dart';
 import 'ui.dart';
@@ -381,6 +382,8 @@ class Bridge extends ChangeNotifier {
         _files.remove(m['req'])?.complete(m);
       case 'git':
         _git.remove(m['req'])?.complete(m);
+      case 'stats':
+        _stats.remove(m['req'])?.complete(m);
       case 'error':
         final msg = m['message'] as String?;
         // un puente viejo no conoce 'hello': es de una versión anterior del launcher
@@ -496,6 +499,21 @@ class Bridge extends ChangeNotifier {
     _git.remove(req);
     if (r['error'] != null) throw '${r['error']}';
     return r;
+  }
+
+  final _stats = <String, Completer<Map>>{};
+
+  /// Hechos de uso de Claude de los últimos [days] días (transcripts + registro de turnos), ver lib/stats.dart.
+  /// Solo con el engine propio: el puente de Termux no conoce la op.
+  Future<List<StatEv>> stats(int days) async {
+    if (_engine == null) throw 'Las estadísticas necesitan la terminal sin Termux (CONECTAR en TERMINAL).';
+    final req = uuid4();
+    final c = _stats[req] = Completer<Map>();
+    _send({'op': 'stats', 'req': req, 'days': days});
+    final r = await c.future.timeout(const Duration(seconds: 60), onTimeout: () => {'error': 'no respondió'});
+    _stats.remove(req);
+    if (r['error'] != null) throw '${r['error']}';
+    return [for (final e in r['events'] as List) ?StatEv.fromJson(e)];
   }
 
   void send(String id, String cwd, String text, {List<Attachment> files = const [], bool voice = false}) {

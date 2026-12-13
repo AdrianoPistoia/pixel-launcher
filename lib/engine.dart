@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import 'claude.dart';
 import 'gitgraph.dart';
 import 'install.dart';
 import 'lang.dart';
+import 'stats.dart';
 
 /// Reemplazo en Dart de `termux/bridge.js`: habla el mismo protocolo de mensajes `{op: ...}` que consume
 /// `Bridge`, pero lanza claude por el server propio (modo stream, uid 2000) en vez de por Termux.
@@ -114,6 +116,41 @@ class Engine {
       if (fromPrefs) await _save();
     }
     _pluginOk = await _installPlugin();
+  }
+
+  static const turnLog = '$home/.pixel/stats.jsonl'; // un `result` por línea (costo y duración), ver lib/stats.dart
+  final _statsCache = <String, (int, List<StatEv>)>{}; // transcript → (tamaño, hechos): solo se relee lo que cambió
+
+  /// Hechos de los últimos [days] días: transcripts tocados en esa ventana (parseados en otro isolate) + registro de turnos.
+  Future<List<StatEv>> _stats(int days) async {
+    final ls = await runShell(
+      'find $_claudeDir/projects -maxdepth 2 -name "*.jsonl" -mtime -${days + 1} -exec stat -c "%s %n" {} + 2>/dev/null',
+    );
+    final evs = <StatEv>[];
+    for (final l in '${ls?['out']}'.split('\n')) {
+      final sp = l.indexOf(' ');
+      if (sp < 0) continue;
+      final size = int.tryParse(l.substring(0, sp)) ?? 0, path = l.substring(sp + 1).trim();
+      final id = path.split('/').last.replaceFirst(RegExp(r'\.jsonl$'), '');
+      var hit = _statsCache[path];
+      if (hit == null || hit.$1 != size) {
+        final r = await runShell('cat ${sq(path)}');
+        final text = '${r?['out']}';
+        hit = (size, await Isolate.run(() => parseTranscript(text, id)));
+        _statsCache[path] = hit;
+      }
+      evs.addAll(hit.$2);
+    }
+    final log = await runShell('cat $turnLog 2>/dev/null');
+    evs.addAll(parseTurnLog('${log?['out']}'));
+    return evs;
+  }
+
+  void _recordTurn(String id, Map ev) {
+    final rec = turnRecord(id, ev, DateTime.now().millisecondsSinceEpoch);
+    if (rec == null) return;
+    final b64 = base64Encode(utf8.encode(jsonEncode(rec)));
+    runShell('mkdir -p $home/.pixel && echo $b64 | base64 -d >> $turnLog').ignore();
   }
 
   Future<void> _saving = Future.value(); // las escrituras salen de a una, en orden
@@ -227,6 +264,10 @@ class Engine {
         return _file(m);
       case 'git':
         return _git(m);
+      case 'stats':
+        final days = (m['days'] is int ? m['days'] as int : 7).clamp(1, 90);
+        final evs = await _stats(days);
+        return emit({'op': 'stats', 'req': m['req'], 'events': [for (final e in evs) e.toJson()]});
     }
     if (!['open', 'send', 'stop', 'close', 'delete', 'rename'].contains(op)) return _error(null, 'op desconocida: $op');
     if (id == null || !_uuid.hasMatch(id)) return _error(null, 'id inválido');
@@ -400,6 +441,7 @@ class Engine {
       return;
     }
     if (ev['type'] == 'result') {
+      _recordTurn(id, ev);
       if (_procs.containsKey(id)) _procs[id] = false;
       if (ev['is_error'] != true && _sessions[id] != null) _autoTitle(_sessions[id]!, '${ev['result'] ?? ''}');
     }

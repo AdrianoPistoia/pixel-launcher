@@ -1,3 +1,5 @@
+> **Estado (2026-12-13):** el plan de ANALÍTICAS de este archivo quedó cubierto en parte por el dashboard de SYS (`lib/stats.dart`, `lib/stats_panel.dart`); lo que sigue sin hacer son pestañas, compilaciones, líneas de código, commits, precios por modelo y el histórico de límites.
+
 # Pestaña ANALÍTICAS (plan, sin implementar)
 
 Una vista más de TERMINAL (junto a CONSOLA / WEB / GIT, o como `terminalViews` propia) que junta cuánto se usó Claude
