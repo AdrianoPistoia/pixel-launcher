@@ -114,6 +114,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "ttsSpeak" -> { ttsSpeak(call.argument<String>("text") ?: "", (call.argument<Double>("speed") ?: 1.0).toFloat(), call.argument<String>("lang") ?: "es"); result.success(null) }
                 "ttsStop" -> { tts?.stop(); ttsQueued = null; SherpaTts.stop(); result.success(null) }
+                "extDir" -> result.success(getExternalFilesDir(null)?.absolutePath)
                 "ttsModels" -> result.success(SherpaTts.models(this))
                 // Habla con un modelo neuronal; responde al terminar con las métricas (o {error}).
                 "ttsSherpa" -> {

@@ -50,3 +50,10 @@ Por medir: si el redirect del navegador llega a un puerto local o solo da códig
 - Con `HOME=/data/local/tmp/pixel/home`: `claude --version` → 2.1.331 y `auth status` → loggedIn true (credenciales copiadas de la prueba S1; se borró `/data/local/tmp/s1` y `/sdcard/Download/s1`).
 - Dueño `shell:shell` fuera de `/data/user/0/<app>`: limpiar datos de la app no lo toca (por diseño de Android; no se probó a mano para no romper el server). Reinicio del teléfono: pendiente de pedir al usuario (paso 8).
 - Ojo: el espacio libre en /data es ~84 GB; el binario ocupa 397 MB.
+
+## S5 medido (2026-12-13): descarga de primer uso
+- `curl` de Android (BoringSSL) en el shell propio baja de `https://downloads.claude.ai/claude-code-releases/<ver>/linux-arm64/claude`; `<ver>` sale de `.../latest` y el sha256 de `.../<ver>/manifest.json` (plataforma `linux-arm64`, glibc; también hay `linux-arm64-musl`).
+- 2.1.346: 327 739 136 bytes en 24 s (~14 MB/s), sha256 `da5e5a2b…9efb` igual al manifest; con las libs glibc de 2.1.331 corre (`--version` → 2.1.346).
+- En el teléfono no hay `ar` ni `xz`: el `.deb` de libc6 (2,4 MB, `deb.debian.org/.../glibc/`) se extrae en Dart con el paquete `archive` (excepción a "paquetes nuevos solo si hace falta": no hay decodificador xz en Flutter ni en el shell). Probado en `test/install_test.dart` con libc6 2.41-12+deb13u5.
+- `lib/install.dart` (`Installer`) orquesta todo: libs → copia al shell por la carpeta externa de la app → claude por curl en segundo plano con progreso (tamaño del archivo) → sha256 → `claude.version`. Botón "INSTALAR CLAUDE (SIN TERMUX)" en los pasos de TERMINAL.
+- SIN probar en el teléfono: hace falta APK nuevo (se compila con varios cambios juntos). Duda abierta: que las libs glibc 2.41 de Debian 13 sirvan igual que las 2.36 de la prueba.

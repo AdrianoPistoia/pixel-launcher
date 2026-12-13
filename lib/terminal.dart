@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'apps.dart';
 import 'claude.dart';
 import 'files.dart';
+import 'install.dart';
 import 'pad.dart';
 import 'projects.dart';
 import 'tabs.dart';
@@ -423,6 +424,11 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
               () => bridge.connectOrStart(restart: true),
             )
           : ('CONECTAR', 'Conecta con el puente en Termux; si no está corriendo, lo arranca.', bridge.connectOrStart),
+      (
+        'INSTALAR CLAUDE (SIN TERMUX)',
+        'Baja claude (~330 MB) y las libs glibc a $pixelRoot, con verificación sha256. Una sola vez; necesita el server propio.',
+        installer.start,
+      ),
       ('INSTALAR ENTORNO', 'Debian, node, git y Claude Code dentro de Termux. Una sola vez.', setupTermux),
       (
         'INSTALAR TOOLCHAIN',
@@ -462,6 +468,28 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
           _hint(about),
         ],
         const SizedBox(height: 8),
+        ListenableBuilder(
+          listenable: installer,
+          builder: (_, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (installer.stage.isNotEmpty) Text(installer.stage, style: Px.text.copyWith(color: Px.accent)),
+              if (installer.progress != null) ...[
+                const SizedBox(height: 4),
+                Container(
+                  height: 8,
+                  decoration: Px.box(),
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor: installer.progress!.clamp(0.0, 1.0),
+                    child: Container(color: Px.accent),
+                  ),
+                ),
+              ],
+              if (installer.error != null) Text(installer.error!, style: Px.text.copyWith(color: Px.accent)),
+            ],
+          ),
+        ),
         if (bridge.status != null) Text(bridge.status!, style: Px.text.copyWith(color: Px.accent)),
       ],
     );
