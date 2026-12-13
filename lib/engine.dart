@@ -91,6 +91,7 @@ class Engine {
   static const _claudeDir = '$home/.claude';
   static const attachDir = '$home/.pixel/attachments';
   static const pluginDir = '$home/.pixel/plugin';
+  static const registry = '$home/.pixel/sessions.json'; // lista de sesiones; sobrevive a limpiar la app
 
   final _sessions = <String, Map<String, dynamic>>{};
   final _procs = <String, bool>{}; // id → turno en curso
@@ -102,16 +103,32 @@ class Engine {
   Future<void> _load() async {
     if (_loaded) return;
     _loaded = true;
-    final raw = await SharedPreferencesAsync().getString(_prefs);
-    if (raw != null) {
+    // El registro vive en un archivo fuera de los datos de la app: limpiar la app o reinstalarla no lo borra.
+    // Si todavía no existe, se toma una sola vez lo que había en SharedPreferences (versión anterior).
+    final r = await runShell('cat $registry 2>/dev/null');
+    var raw = '${r?['out']}'.trim();
+    final fromPrefs = raw.isEmpty;
+    if (fromPrefs) raw = await SharedPreferencesAsync().getString(_prefs) ?? '';
+    if (raw.isNotEmpty) {
       for (final s in jsonDecode(raw) as List) {
         _sessions[s['id'] as String] = Map<String, dynamic>.from(s as Map);
       }
+      if (fromPrefs) await _save();
     }
     _pluginOk = await _installPlugin();
   }
 
-  Future<void> _save() => SharedPreferencesAsync().setString(_prefs, jsonEncode(_sessions.values.toList()));
+  Future<void> _saving = Future.value(); // las escrituras salen de a una, en orden
+
+  /// Escribe el registro completo (a un temporal y renombra: un corte no lo deja a medias).
+  Future<void> _save() {
+    final b64 = base64Encode(utf8.encode(jsonEncode(_sessions.values.toList())));
+    return _saving = _saving.then((_) async {
+      try {
+        await runShell('mkdir -p $home/.pixel && echo $b64 | base64 -d > $registry.tmp && mv $registry.tmp $registry');
+      } catch (_) {} // sin server no se puede guardar; la cadena no tiene que quedar rota
+    });
+  }
 
   Future<bool> _installPlugin() async {
     String b64(String s) => base64Encode(utf8.encode(s));
