@@ -413,6 +413,12 @@ class Bridge extends ChangeNotifier {
 
   void refreshSessions() => _send({'op': 'sessions'});
 
+  /// Importa a la lista las sesiones copiadas en [Engine.importSource] (solo con el motor propio).
+  Future<String> importSessions() async {
+    if (!await _connect() || _engine == null) throw 'Hace falta el motor propio (shell + claude instalado).';
+    return _engine!.importSessions();
+  }
+
   /// Pone el título de la sesión; vacío = vuelve al que arma Claude solo.
   void rename(String id, String title) => _send({'op': 'rename', 'id': id, 'title': title});
 

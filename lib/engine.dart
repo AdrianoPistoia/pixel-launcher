@@ -145,6 +145,58 @@ class Engine {
     ];
   }
 
+  /// Carpeta de donde se importan sesiones (copia de `~/.claude/projects` de otro entorno, p. ej. el proot de Debian).
+  static const importSource = '/sdcard/Documents/claude-sessions';
+
+  /// Copia los transcripts de `<src>/<carpeta>/<id>.jsonl` (y su carpeta `<id>/`) a `$_claudeDir/projects/<cwd real>`
+  /// y registra las sesiones que falten en la lista. No pisa nada. Devuelve un resumen.
+  Future<String> importSessions([String src = importSource]) async {
+    await _load();
+    final r = await runShell(
+      r"""for f in SRC/*/*.jsonl; do [ -f "$f" ] || continue; """
+      r"""printf '%s\t%s\t' "$f" "$(stat -c %Y "$f")"; """
+      r"""grep -m1 -o '"cwd":"[^"]*"' "$f" | head -n1 | tr -d '\n'; printf '\t'; """
+      r"""grep -m1 '"type":"user","message"' "$f" | head -c 8000 | tr -d '\n'; echo; done"""
+          .replaceFirst('SRC', sq(src).replaceAll(r'$', r'\$')),
+    );
+    if (r == null || r['code'] != 0 && '${r['out']}'.trim().isEmpty) return 'No pude leer $src: ${r?['err'] ?? 'sin shell'}';
+    var files = 0, added = 0;
+    for (final line in '${r['out']}'.split('\n')) {
+      final p = line.split('\t');
+      if (p.length < 4) continue;
+      final f = p[0], id = f.split('/').last.replaceFirst(RegExp(r'\.jsonl$'), '');
+      if (!_uuid.hasMatch(id)) continue;
+      var cwd = '/root';
+      final cm = RegExp(r'"cwd":"([^"]*)"').firstMatch(p[2]);
+      if (cm != null) cwd = (() { try { return jsonDecode('"${cm[1]}"') as String; } catch (_) { return cm[1]!; } })();
+      final dest = '$_claudeDir/projects/${projectDir(realCwd(cwd))}';
+      final dir = f.substring(0, f.lastIndexOf('/'));
+      final c = await runShell(
+        'mkdir -p ${sq(dest)} && cp -n ${sq(f)} ${sq(dest)}/ && { [ ! -d ${sq('$dir/$id')} ] || cp -rn ${sq('$dir/$id')} ${sq(dest)}/; }',
+      );
+      if (c?['code'] != 0) continue;
+      files++;
+      if (_sessions.containsKey(id)) continue;
+      var title = '';
+      try {
+        final c = (jsonDecode(p.sublist(3).join('\t'))['message'] as Map)['content'];
+        title = c is String ? c : [for (final b in c as List) if (b is Map && b['type'] == 'text') b['text']].join(' ');
+      } catch (_) {}
+      title = _unvoiceText(title).replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (title.isEmpty || title.startsWith('<')) title = 'Sesión importada';
+      _sessions[id] = {
+        'id': id,
+        'cwd': cwd,
+        'title': title.length > 60 ? title.substring(0, 60) : title,
+        'updated': (int.tryParse(p[1].trim()) ?? 0) * 1000,
+      };
+      added++;
+    }
+    await _save();
+    emit({'op': 'sessions', 'list': _list()});
+    return files == 0 ? 'No encontré sesiones en $src' : '$files transcripts copiados, $added sesiones nuevas en la lista.';
+  }
+
   void _error(String? id, String msg) => emit({'op': 'error', 'id': id, 'message': msg});
 
   Future<void> handle(Map<String, dynamic> m) async {

@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:installed_apps/installed_apps.dart';
 
 import 'apps.dart';
-import 'claude.dart' show shellStatus, shellPair, shellStart, shellStop, shellSettings, notifPermission;
+import 'claude.dart' show shellStatus, shellPair, shellStart, shellStop, shellSettings, notifPermission, bridge;
 import 'files.dart';
 import 'gu.dart';
 import 'pad.dart';
@@ -191,6 +191,15 @@ class SystemPage extends StatelessWidget {
         PixelTile(label: 'Abrir archivos con…', onTap: () => showFileKindSettings(context)),
         const SizedBox(height: 4),
         PixelTile(label: 'Copiar datos de uso', onTap: copyUsage),
+        const SizedBox(height: 4),
+        PixelTile(
+          label: 'Importar sesiones (Documents)',
+          onTap: () async {
+            InstalledApps.toast('Importando…', false);
+            final msg = await bridge.importSessions().catchError((e) => '$e');
+            InstalledApps.toast(msg, true);
+          },
+        ),
         const SizedBox(height: 16),
         const ShellPanel(),
         const SizedBox(height: 16),
