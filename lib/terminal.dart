@@ -339,6 +339,13 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     style: Px.text.copyWith(fontSize: Px.sz(17), color: Px.dimText),
   );
 
+  Widget _cwdLine(String cwd) => Text(
+    cwd,
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    style: Px.text.copyWith(fontSize: Px.sz(17), color: Px.dimText),
+  );
+
   Widget get _viewHint => _hint('${padLabel(PadButton.view)} cambia de vista');
 
   /// Corre una acción de los pasos y muestra el error, si hay.
@@ -1412,8 +1419,6 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
               'pane': const {'console': 'web', 'web': 'git', 'git': 'console'}[pane],
             }),
           ),
-          const SizedBox(width: 8),
-          if (up) const SizedBox() else Expanded(child: _hint(cwd)),
           if (MediaQuery.orientationOf(context) == Orientation.landscape) ...[
             const SizedBox(width: 8),
             PixelTile(label: 'DIVIDIR', onTap: () => set({'split': true})),
@@ -1430,6 +1435,8 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // la ruta de la carpeta, estirada: sobre los botones (vertical) o bajo ellos, que están arriba con las pestañas (horizontal)
+        if (!split) ...[_cwdLine(cwd), const SizedBox(height: 8)],
         if (!up) ...[header, const SizedBox(height: 8)],
         if (todos.isNotEmpty && pane == 'console') _todos(todos),
         Expanded(
