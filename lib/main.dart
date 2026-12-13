@@ -157,6 +157,7 @@ class _ShellState extends State<Shell> {
         children: [for (final (_, page) in all) _PageScope(child: page)],
       ),
     );
+    final land = MediaQuery.orientationOf(context) == Orientation.landscape;
     return PopScope(
       canPop: false, // un launcher nunca "sale": atrás suelta la web con foco, o vuelve a la primera pestaña
       onPopInvokedWithResult: (_, _) => webFocus.value != null ? webFocus.value = null : go(0),
@@ -167,10 +168,27 @@ class _ShellState extends State<Shell> {
             if (Px.gu) const Positioned.fill(child: HexBackdrop()),
             SafeArea(
               child: Padding(
-                padding: const EdgeInsets.all(12),
+                // landscape: sin hora, fecha, apagado ni luna; las pestañas pegadas arriba y más consola
+                padding: land ? const EdgeInsets.fromLTRB(12, 4, 12, 8) : const EdgeInsets.all(12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: tabStore.tabsBottom
+                  children: land
+                      // landscape: pestañas arriba a la izquierda, botones de la pestaña arriba a la derecha
+                      ? [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: bar),
+                              ValueListenableBuilder(
+                                valueListenable: topActions,
+                                builder: (_, v, _) => v != null && v.$1 == current ? v.$2 : const SizedBox(),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          pages,
+                        ]
+                      : tabStore.tabsBottom
                       ? [const TrinketBar(), const SizedBox(height: 12), pages, const SizedBox(height: 12), bar]
                       : [const TrinketBar(), const SizedBox(height: 12), bar, const SizedBox(height: 12), pages],
                 ),

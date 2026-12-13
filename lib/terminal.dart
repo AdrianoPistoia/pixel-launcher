@@ -30,7 +30,7 @@ Future<void> nextTerminalView(int tab) {
 
 const _claudeApp = 'com.anthropic.claude';
 
-enum Msg { user, claude, tool, status, file, apk, grill }
+enum Msg { user, claude, tool, status, file, apk, grill, session }
 
 /// Una línea del chat: tipo, texto y el detalle que se abre al tocarla (tools y avisos).
 typedef Line = (Msg, String, String?);
@@ -50,6 +50,13 @@ String? _builtApk(Map b, Map? r) {
   final cmd = (b['input'] is Map ? (b['input'] as Map)['command'] : null) ?? '';
   final m = RegExp(r'((?:/sdcard|/storage/emulated/0)/[^\s\x27"]*\.apk)\b').allMatches('$cmd').lastOrNull;
   return m?[1];
+}
+
+/// Sesión que creó `session_new` y salió bien: (id, carpeta), para ofrecer ir a ella.
+(String, String)? _createdSession(Map b, Map? r) {
+  if (bareTool('${b['name']}') != 'session_new' || r == null || r['is_error'] == true) return null;
+  final m = RegExp(r'\((/[^,)]*), id ([0-9a-f-]{36})\)').firstMatch(_plain(r['content']));
+  return m == null ? null : (m[2]!, m[1]!);
 }
 
 /// ¿El texto nombra la skill grill-me (con guion, espacio o sin nada)?
@@ -139,6 +146,7 @@ List<Line> chatLines(List<Map> events, String cwd) {
                 _tool(b, results['${b['id']}'], rel),
                 if (_writtenFile(b, results['${b['id']}']) case final f?) (Msg.file, f, '${b['id']}'),
                 if (_builtApk(b, results['${b['id']}']) case final a?) (Msg.apk, a, '${b['id']}'),
+                if (_createdSession(b, results['${b['id']}']) case final c?) (Msg.session, c.$1, c.$2),
               ],
           ];
         }(),
@@ -332,8 +340,8 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
   String? dragId; // sesión que se está arrastrando
   String? hoverId; // fila sobre la que está el arrastre...
   int hoverZone = 0; // ...y zona: -1 borde de arriba (poner antes), 0 medio (agrupar), 1 borde de abajo (poner después)
-  final scroll = ScrollController();
-  int seen = 0; // eventos ya mostrados: si llegan más, baja al final
+  final _scrolls = <String, ScrollController>{}; // una por sesión: en vista dividida hay dos consolas
+  final _seen = <String, int>{}; // eventos ya mostrados por sesión: si llegan más, baja al final
   bool todosOpen = true; // el panel de tareas del chat, desplegado o solo la barra
   bool showSteps = false; // los pasos de instalación con el puente andando (LOGIN…)
 
@@ -343,9 +351,16 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     bridge.connect(); // sin arrancar nada: si el puente no está, se ve la lista de pasos
   }
 
+  bool _topSet = false; // este build dejó botones arriba a la derecha
+
   @override
   void dispose() {
-    scroll.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (topActions.value?.$1 == widget.tab) topActions.value = null;
+    });
+    for (final c in _scrolls.values) {
+      c.dispose();
+    }
     wiggle.dispose();
     ease.dispose();
     super.dispose();
@@ -376,6 +391,10 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
       if (widget.tab >= tabStore.tabs.length) return const SizedBox();
       final c = tabStore.tabs[widget.tab];
       final session = c['session'] as String?;
+      _topSet = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_topSet && topActions.value?.$1 == widget.tab) topActions.value = null;
+      });
       return Focus(
         skipTraversal: true, // solo escucha Y: que el D-pad no se detenga en este nodo
         onKeyEvent: (_, e) {
@@ -388,6 +407,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
           'app' => _app(c),
           _ when !bridge.connected || showSteps => _setup(),
           _ when session == null => _sessions(),
+          _ when c['split'] == true && MediaQuery.orientationOf(context) == Orientation.landscape => _split(c),
           _ => _chat(session, c['cwd'] as String? ?? '/root'),
         },
       );
@@ -754,6 +774,16 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
               runSpacing: 4,
               children: [
                 PixelTile(label: '/ COMANDOS', onTap: () => _commands(ctx, input, id)),
+                PixelTile(
+                  label: tabStore.tabs[widget.tab]['voice'] == true ? 'VOZ: SÍ' : 'VOZ: NO',
+                  selected: tabStore.tabs[widget.tab]['voice'] == true,
+                  onTap: () async {
+                    final on = tabStore.tabs[widget.tab]['voice'] == true;
+                    if (on) tts.stop();
+                    await tabStore.setConfig(widget.tab, {'voice': !on});
+                    setLocal(() {});
+                  },
+                ),
                 PixelTile(
                   label: 'ADJUNTAR',
                   onTap: () async {
@@ -1310,7 +1340,59 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     ),
   );
 
-  Widget _chat(String id, String cwd) {
+  /// Vista dividida (solo landscape): dos consolas lado a lado, cada una con su sesión. El panel
+  /// que tiene el foco (teclado o D-pad) se marca con marco.
+  Widget _split(Config c) {
+    final left = c['session'] as String;
+    final right = c['session2'] as String?;
+    Widget pane(int side, Widget child) => Expanded(
+      child: Focus(
+        skipTraversal: true,
+        canRequestFocus: false,
+        child: Builder(
+          builder: (ctx) => Container(
+            padding: const EdgeInsets.all(4),
+            decoration: Focus.of(ctx).hasFocus ? Px.box() : null,
+            child: child,
+          ),
+        ),
+      ),
+    );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        pane(0, _chat(left, c['cwd'] as String? ?? '/root', side: 0)),
+        const SizedBox(width: 8),
+        pane(
+          1,
+          right == null
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    PixelTile(label: '+ ELEGIR SESIÓN (DER)', onTap: () => _pickSession(1)),
+                    const SizedBox(height: 4),
+                    PixelTile(label: 'SALIR DE DIVIDIDO', onTap: () => set({'split': false})),
+                  ],
+                )
+              : _chat(right, c['cwd2'] as String? ?? '/root', side: 1),
+        ),
+      ],
+    );
+  }
+
+  /// Elige qué sesión va en el lado [side] (0 izquierda, 1 derecha) de la vista dividida.
+  void _pickSession(int side) => showPixelMenu(context, 'Sesión del lado ${side == 0 ? 'izquierdo' : 'derecho'}', [
+    for (final s in bridge.sessions)
+      (
+        '${s['running'] == true ? '* ' : ''}${s['title'] ?? '(sin título)'}',
+        () => set(side == 0 ? {'session': s['id'], 'cwd': s['cwd']} : {'session2': s['id'], 'cwd2': s['cwd']}),
+      ),
+  ]);
+
+  Widget _chat(String id, String cwd, {int side = 0}) {
+    final split =
+        tabStore.tabs[widget.tab]['split'] == true && MediaQuery.orientationOf(context) == Orientation.landscape;
+    final scroll = _scrolls[id] ??= ScrollController();
     bridge.open(id, cwd); // una vez por conexión; no notifica
     final events = bridge.events[id] ?? [];
     final lines = [
@@ -1318,7 +1400,6 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
       if (bridge.live[id] case final t? when t.isNotEmpty) (Msg.claude, t, null),
     ];
     final todos = latestTodos(events);
-    final voice = tabStore.tabs[widget.tab]['voice'] == true;
     final pane = (tabStore.tabs[widget.tab]['pane'] as String?) ?? 'console';
     // html que Claude escribió, del más nuevo al más viejo, sin repetir
     final htmls = <String>{
@@ -1326,36 +1407,61 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
         if (l.$1 == Msg.file && fileKind(l.$2) == 'html') l.$2,
     }.toList();
     final queued = bridge.queue[id] ?? const <QueuedMsg>[];
-    if (events.length != seen) {
-      seen = events.length;
+    if (events.length != (_seen[id] ?? 0)) {
+      _seen[id] = events.length;
       // la lista va al revés: 0 es el final
       WidgetsBinding.instance.addPostFrameCallback((_) => scroll.hasClients ? scroll.jumpTo(0) : null);
+    }
+    // landscape sin dividir: los botones de la sesión suben junto a las pestañas (arriba a la derecha)
+    final up = !split && MediaQuery.orientationOf(context) == Orientation.landscape;
+    final header = Row(
+      mainAxisSize: up ? MainAxisSize.min : MainAxisSize.max,
+      children: [
+        if (split) ...[
+          // dividido: el título abre el selector de sesión de este lado
+          Expanded(
+            child: PixelTile(
+              label: '${bridge.sessions.where((s) => s['id'] == id).firstOrNull?['title'] ?? '(sin título)'} v',
+              onTap: () => _pickSession(side),
+            ),
+          ),
+          const SizedBox(width: 8),
+          PixelTile(label: 'DIVIDIR: SÍ', onTap: () => set({'split': false})),
+        ] else ...[
+          PixelTile(
+            label: '< SESIONES',
+            onTap: () {
+              set({'session': null});
+              bridge.refreshSessions();
+            },
+          ),
+          const SizedBox(width: 8),
+          // consola → html que armó Claude en un navegador interno → historial git
+          PixelTile(
+            label: 'VISTA: ${const {'console': 'CONSOLA', 'web': 'WEB', 'git': 'GIT'}[pane]}',
+            onTap: () => set({
+              'pane': const {'console': 'web', 'web': 'git', 'git': 'console'}[pane],
+            }),
+          ),
+          const SizedBox(width: 8),
+          if (up) const SizedBox() else Expanded(child: _hint(cwd)),
+          if (MediaQuery.orientationOf(context) == Orientation.landscape) ...[
+            const SizedBox(width: 8),
+            PixelTile(label: 'DIVIDIR', onTap: () => set({'split': true})),
+          ],
+        ],
+      ],
+    );
+    if (up) {
+      _topSet = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) topActions.value = (widget.tab, header);
+      });
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            PixelTile(
-              label: '< SESIONES',
-              onTap: () {
-                set({'session': null});
-                bridge.refreshSessions();
-              },
-            ),
-            const SizedBox(width: 8),
-            // consola → html que armó Claude en un navegador interno → historial git
-            PixelTile(
-              label: 'VISTA: ${const {'console': 'CONSOLA', 'web': 'WEB', 'git': 'GIT'}[pane]}',
-              onTap: () => set({
-                'pane': const {'console': 'web', 'web': 'git', 'git': 'console'}[pane],
-              }),
-            ),
-            const SizedBox(width: 8),
-            Expanded(child: _hint(cwd)),
-          ],
-        ),
-        const SizedBox(height: 8),
+        if (!up) ...[header, const SizedBox(height: 8)],
         if (todos.isNotEmpty && pane == 'console') _todos(todos),
         Expanded(
           // SelectionArea: mantener apretado selecciona texto; arrastrar sigue scrolleando
@@ -1385,6 +1491,12 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                   (Msg.apk, final t, _) => ApkCard(path: t),
                   // grill-me: el mensaje de Claude enmarcado; tocarlo abre el modal con las preguntas
                   (Msg.grill, final t, _) => _grillFrame(id, cwd, t),
+                  // sesión creada desde esta: un toque pasa a ella
+                  (Msg.session, final sid, final scwd) => PixelTile(
+                    label:
+                        'SESIÓN CREADA: ${bridge.sessions.where((s) => s['id'] == sid).firstOrNull?['title'] ?? sid.substring(0, 8)} · IR',
+                    onTap: () => set({'session': sid, 'cwd': scwd}),
+                  ),
                   (Msg.user, final t, _) => Align(
                     alignment: Alignment.centerRight,
                     child: LayoutBuilder(
@@ -1426,12 +1538,13 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             PixelTile(
-              autofocus: true,
+              autofocus: side == 0,
               // con Claude respondiendo el mensaje queda en cola y sale cuando termina el turno
               label: bridge.busy.contains(id) ? 'ESCRIBIR (EN COLA)' : 'ESCRIBIR',
               pulse: bridge.busy.contains(id),
               onTap: () async {
                 final t = (await _compose(id))?.trim();
+                final voice = tabStore.tabs[widget.tab]['voice'] == true; // se pudo cambiar en el modal
                 final files = List<Attachment>.of(bridge.drafts.remove(id) ?? []);
                 if (t != null && (t.isNotEmpty || files.isNotEmpty)) {
                   bridge.enqueue(id, cwd, t, files: files, voice: voice);
@@ -1511,43 +1624,101 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
   Future<void> _queuedDetail(String id, QueuedMsg m) => showPixelDialog<void>(
     context,
     'Mensaje en cola',
-    (ctx) => Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.5),
-          child: Container(
-            padding: const EdgeInsets.all(8),
-            decoration: Px.box(),
-            child: SingleChildScrollView(child: Text(m.text.isEmpty ? '[solo adjuntos]' : m.text, style: Px.text)),
-          ),
-        ),
-        if (m.files.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          _hint('Adjuntos: ${m.files.map((f) => f.name).join(', ')}'),
-        ],
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: PixelTile(autofocus: true, label: 'DEJAR', onTap: () => Navigator.pop(ctx)),
+    (ctx) => StatefulBuilder(
+      builder: (ctx, setLocal) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.5),
+            child: Container(
+              padding: const EdgeInsets.all(8),
+              decoration: Px.box(),
+              child: SingleChildScrollView(child: Text(m.text.isEmpty ? '[solo adjuntos]' : m.text, style: Px.text)),
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: PixelTile(
-                label: 'ELIMINAR',
-                onTap: () {
-                  bridge.unqueue(id, m);
-                  Navigator.pop(ctx);
+          ),
+          if (m.files.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            _hint('Adjuntos: ${m.files.map((f) => f.name).join(', ')}'),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              PixelTile(
+                label: 'EDITAR',
+                onTap: () async {
+                  final t = await _editText(m.text);
+                  if (t != null) setLocal(() => m.text = t.trim());
                 },
               ),
-            ),
-          ],
-        ),
-      ],
+              PixelTile(
+                label: m.voice ? 'VOZ: SÍ' : 'VOZ: NO',
+                selected: m.voice,
+                onTap: () => setLocal(() => m.voice = !m.voice),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: PixelTile(autofocus: true, label: 'DEJAR', onTap: () => Navigator.pop(ctx)),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: PixelTile(
+                  label: 'ELIMINAR',
+                  onTap: () {
+                    bridge.unqueue(id, m);
+                    Navigator.pop(ctx);
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     ),
   );
+
+  /// Caja de varias líneas para reescribir un texto. Devuelve el nuevo texto, o null si se cancela.
+  Future<String?> _editText(String initial) {
+    final input = TextEditingController(text: initial);
+    return showPixelDialog<String>(
+      context,
+      'Editar mensaje',
+      (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: input,
+            autofocus: true,
+            style: Px.text,
+            decoration: Px.input('escribí acá...'),
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
+            minLines: 6,
+            maxLines: 12,
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: PixelTile(label: 'CANCELAR', onTap: () => Navigator.pop(ctx)),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: PixelTile(label: 'GUARDAR', onTap: () => Navigator.pop(ctx, input.text)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
   /// Engranaje: uso del plan, modo auto, voz (se expande con sus opciones) y envío automático de la cola.
   void _settings(String id) => showPixelDialog<void>(
@@ -1613,6 +1784,12 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                   Padding(
                     padding: const EdgeInsets.only(left: 16),
                     child: PixelTile(label: 'VELOCIDAD: ${tts.speed}x', maxLines: null, onTap: tts.cycleSpeed),
+                  ),
+                ),
+                gap(
+                  Padding(
+                    padding: const EdgeInsets.only(left: 16),
+                    child: PixelTile(label: 'IDIOMA: ${tts.lang == 'en' ? 'ENGLISH' : 'ESPAÑOL'}', maxLines: null, onTap: tts.toggleLang),
                   ),
                 ),
               ],

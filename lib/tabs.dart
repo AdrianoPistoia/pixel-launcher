@@ -11,6 +11,10 @@ import 'ui.dart';
 import 'utilities.dart';
 import 'views.dart';
 
+/// Botones que una pestaña quiere ver arriba a la derecha, junto a la barra de pestañas (solo landscape):
+/// (índice de la pestaña, botones). Los registra la pestaña visible después de cada build.
+final topActions = ValueNotifier<(int, Widget)?>(null);
+
 /// Tipos de pestaña: nombre por defecto, descripción para el menú de "+" y su página.
 /// 'custom' es la pestaña de utilidades. Agregá un tipo nuevo acá.
 final tabKinds = <String, ({String name, String about, Widget Function(int tab) page})>{
