@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/painting.dart';
 import 'package:pixel_launcher/claude.dart';
+import 'package:pixel_launcher/markdown.dart';
 import 'package:pixel_launcher/terminal.dart';
 import 'package:pixel_launcher/github.dart';
 import 'package:pixel_launcher/files.dart';
@@ -188,15 +190,60 @@ void main() {
     );
   });
 
-  test('markdown: bloques de código aparte (también sin cerrar) y formato de línea', () {
+  test('markdown: prosa y código aparte (también sin cerrar), con el lenguaje', () {
     expect(mdBlocks('Corré:\n\n```bash\ngh auth login\n```\n\nY avisame.'), [
-      (false, 'Corré:'),
-      (true, 'gh auth login'),
-      (false, 'Y avisame.'),
+      const MdText('Corré:'),
+      const MdCode('gh auth login', lang: 'bash'),
+      const MdText('Y avisame.'),
     ]);
-    expect(mdBlocks('Va:\n```\nnpm i'), [(false, 'Va:'), (true, 'npm i')]);
+    expect(mdBlocks('Va:\n```\nnpm i'), [const MdText('Va:'), const MdCode('npm i', closed: false)]);
+  });
+
+  test('markdown: títulos, citas, separadores y tablas', () {
+    final b = mdBlocks('# Uno\ntexto\n> cita\n> dos\n---\n| A | B |\n|:--|--:|\n| 1 | 2 |\n| 3 |\n\nfin');
+    expect(b[0], const MdHeading(1, 'Uno'));
+    expect(b[1], const MdText('texto'));
+    expect(b[2], const MdQuote('cita\ndos'));
+    expect(b[3], const MdRule());
+    final t = b[4] as MdTable;
+    expect(t.header, ['A', 'B']);
+    expect(t.aligns, [TextAlign.left, TextAlign.right]);
+    expect(t.rows, [
+      ['1', '2'],
+      ['3', ''], // fila corta: se completa
+    ]);
+    expect(b[5], const MdText('fin'));
+    // una barra sin separador de tabla es prosa
+    expect(mdBlocks('a | b'), [const MdText('a | b')]);
+  });
+
+  test('markdown: dentro de un bloque de código nada se interpreta', () {
+    final b = mdBlocks('```\n# no es título\n| a | b |\n|---|---|\n```');
+    expect(b.single, const MdCode('# no es título\n| a | b |\n|---|---|'));
+  });
+
+  test('markdown: formato de línea, listas numeradas, tareas y enlaces', () {
     expect(mdLine('## Qué hago').toPlainText(), 'Qué hago');
     expect(mdLine('- **Uno** con `x`').toPlainText(), '• Uno con x');
+    expect(mdLine('  - anidado').toPlainText(), '  ◦ anidado');
+    expect(mdLine('3. tercero').toPlainText(), '3. tercero');
+    expect(mdLine('- [x] hecho').toPlainText(), '☑ hecho');
+    expect(mdLine('- [ ] falta').toPlainText(), '☐ falta');
+    expect(mdLine('~~viejo~~ y *nuevo*').toPlainText(), 'viejo y nuevo');
+    expect(mdLine('ver [docs](https://a.io/x) ya').toPlainText(), 'ver docs ya');
+    expect(mdLinks('ver [docs](https://a.io/x) y https://b.io'), [('docs', 'https://a.io/x'), ('https://b.io', 'https://b.io')]);
+  });
+
+  test('resaltado: comentarios, cadenas, números y palabras clave; diff por línea', () {
+    final s = highlight('if x == 3: # nota\n  print("hola")', 'python');
+    expect(s.map((e) => e.text).join(), 'if x == 3: # nota\n  print("hola")');
+    final kinds = {for (final e in s) e.text!.trim(): e.style?.color};
+    expect(kinds['if'], isNotNull);
+    expect(kinds['3'], isNot(kinds['if']));
+    expect(kinds['# nota'], isNot(kinds['"hola"']));
+    final d = highlight('+a\n-b\n c', 'diff');
+    expect(d[0].style!.color, isNot(d[1].style!.color));
+    expect(d.map((e) => e.text).join(), '+a\n-b\n c');
   });
 
   test('tareas: el último TodoWrite manda', () {
@@ -344,6 +391,7 @@ void markdownExtraTests() {
   });
   test('mermaidHtml escapa el código', () {
     expect(mermaidHtml('graph TD\nA-->B'), contains('A--&gt;B'));
+    expect(mermaidHtml('graph TD\nA-->B', inline: true), allOf(contains('A--&gt;B'), contains('Mermaid.postMessage')));
   });
 }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -564,14 +565,138 @@ bool isMermaid(String code) => RegExp(
   r'^\s*(graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(-v2)?|erDiagram|journey|gantt|pie|mindmap|timeline|gitGraph|xychart-beta|quadrantChart|sankey-beta)\b',
 ).hasMatch(code);
 
-/// Html que dibuja [code] con mermaid (de jsdelivr) en tema oscuro, ajustado al ancho.
-String mermaidHtml(String code) {
+String _hex(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+
+/// Html que dibuja [code] con mermaid (de jsdelivr) en tema oscuro, ajustado al ancho. Con [inline] usa los colores
+/// de `Px`, etiquetas SVG puras y le avisa a Flutter por el canal `Mermaid` el tamaño y un PNG del resultado
+/// ({w, h, png} o {err}); así el chat puede guardar la imagen y soltar el webview.
+String mermaidHtml(String code, {bool inline = false}) {
   final esc = code.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-  return '''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+  if (!inline) {
+    return '''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{margin:0;padding:8px;background:#111;color:#eee}.mermaid{text-align:center}svg{max-width:100%;height:auto}</style></head>
 <body><pre class="mermaid">$esc</pre>
 <script type="module">import m from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
 m.initialize({startOnLoad:true,theme:'dark'});</script></body></html>''';
+  }
+  final bg = _hex(Px.bg), fg = _hex(Px.fg), accent = _hex(Px.accent), dim = _hex(Px.dim);
+  return '''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0;background:$bg}svg{max-width:100%;height:auto}#src{display:none}</style></head>
+<body><pre id="src">$esc</pre><div id="out"></div>
+<script type="module">
+import m from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+const post = o => Mermaid.postMessage(JSON.stringify(o));
+m.initialize({startOnLoad:false,theme:'base',htmlLabels:false,flowchart:{htmlLabels:false},
+  themeVariables:{background:'$bg',primaryColor:'$dim',primaryTextColor:'$fg',primaryBorderColor:'$accent',
+  lineColor:'$accent',secondaryColor:'$dim',tertiaryColor:'$bg',textColor:'$fg',fontSize:'14px'}});
+try {
+  const {svg} = await m.render('g', document.getElementById('src').textContent);
+  document.getElementById('out').innerHTML = svg;
+  const d = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
+  const vb = (d.getAttribute('viewBox') || '').split(/[ ,]+/).map(Number);
+  const w = vb[2] || 600, h = vb[3] || 300;
+  d.setAttribute('width', w); d.setAttribute('height', h); d.style.maxWidth = '';
+  const img = new Image();
+  img.onload = () => {
+    try {
+      const k = 2, c = document.createElement('canvas'); c.width = w * k; c.height = h * k;
+      const x = c.getContext('2d'); x.fillStyle = '$bg'; x.fillRect(0, 0, c.width, c.height);
+      x.drawImage(img, 0, 0, c.width, c.height);
+      post({w, h, png: c.toDataURL('image/png')});
+    } catch (e) { post({w, h}); }
+  };
+  img.onerror = () => post({w, h});
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(d));
+} catch (e) { post({err: String((e && e.message) || e).split('\\n')[0]}); }
+</script></body></html>''';
+}
+
+class _MermaidShot {
+  double? w, h; // tamaño natural del diagrama
+  Uint8List? png;
+  String? err;
+}
+
+/// Lo ya dibujado, por código: al volver a pasar por la pantalla se muestra la imagen sin abrir otro webview.
+final _mermaidShots = <String, _MermaidShot>{};
+Future<void> _mermaidTurn = Future.value(); // de a un diagrama por vez: cada webview pesa
+
+/// Diagrama mermaid dentro del chat: un webview sin toques (el scroll es de la lista) lo dibuja una vez, devuelve
+/// un PNG y de ahí en más se muestra la imagen. Si el PNG falla se deja el webview a la vista.
+class MermaidInline extends StatefulWidget {
+  const MermaidInline({super.key, required this.code});
+
+  final String code;
+
+  @override
+  State<MermaidInline> createState() => _MermaidInlineState();
+}
+
+class _MermaidInlineState extends State<MermaidInline> {
+  WebViewController? controller;
+  late final _MermaidShot shot = _mermaidShots[widget.code] ??= () {
+    if (_mermaidShots.length > 40) _mermaidShots.remove(_mermaidShots.keys.first);
+    return _MermaidShot();
+  }();
+
+  @override
+  void initState() {
+    super.initState();
+    if (shot.png == null && shot.err == null) _start();
+  }
+
+  Future<void> _start() async {
+    final prev = _mermaidTurn, done = Completer<void>();
+    _mermaidTurn = done.future;
+    await prev;
+    if (!mounted) return done.complete();
+    controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(Px.bg)
+      ..addJavaScriptChannel(
+        'Mermaid',
+        onMessageReceived: (m) {
+          try {
+            final o = jsonDecode(m.message) as Map;
+            shot
+              ..err = o['err'] as String?
+              ..w = (o['w'] as num?)?.toDouble() ?? shot.w
+              ..h = (o['h'] as num?)?.toDouble() ?? shot.h;
+            final png = o['png'];
+            if (png is String && png.contains(',')) shot.png = base64Decode(png.split(',').last);
+          } catch (_) {}
+          if (!done.isCompleted) done.complete();
+          if (mounted) setState(() {});
+        },
+      )
+      ..loadHtmlString(mermaidHtml(widget.code, inline: true));
+    setState(() {});
+    Future.delayed(const Duration(seconds: 25), () {
+      if (!done.isCompleted) done.complete(); // sin red o colgado: no frena al resto
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, c) {
+      final dim = Px.text.copyWith(color: Px.dimText);
+      if (shot.err != null) return Text('Diagrama inválido: ${shot.err}', style: dim);
+      final w = shot.w, h = shot.h;
+      if (shot.png != null && w != null) {
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: Image.memory(shot.png!, width: min(c.maxWidth, w), fit: BoxFit.contain, gaplessPlayback: true),
+        );
+      }
+      final height = w != null && h != null ? c.maxWidth * h / w : 160.0;
+      return SizedBox(
+        height: height,
+        child: controller == null
+            ? Center(child: Text('dibujando diagrama…', style: dim))
+            : ClipRect(child: IgnorePointer(child: WebViewWidget(controller: controller!))),
+      );
+    },
+  );
 }
 
 /// Diagrama mermaid en un navegador interno.

@@ -12,6 +12,7 @@ import 'github.dart';
 import 'install.dart';
 import 'lang.dart';
 import 'login.dart';
+import 'markdown.dart';
 import 'pad.dart';
 import 'projects.dart';
 import 'tabs.dart';
@@ -19,6 +20,8 @@ import 'tts.dart';
 import 'ui.dart';
 import 'utilities.dart';
 import 'views.dart';
+
+export 'markdown.dart' show mdBlocks, mdLine, MdText, MdCode, MdTable, MdHeading, MdQuote, MdRule;
 
 // Pestaña TERMINAL (docs/terminal.md): Claude Code (chat), claude.ai / app oficial, y la búsqueda
 // de apps de antes. La vista, la sesión y su carpeta se guardan en la config de la pestaña.
@@ -221,55 +224,6 @@ Line _result(Map ev) {
     '— $what · ${secs.toStringAsFixed(1)} s${cost == null ? '' : ' · US\$ ${cost.toStringAsFixed(3)}'}'
         '${denied == 0 ? '' : ' · $denied sin permiso'}',
     null,
-  );
-}
-
-/// Parte un texto markdown en prosa y bloques de código (```): (esCódigo, texto). Un bloque sin
-/// cerrar (respuesta a medio llegar) es código igual.
-List<(bool, String)> mdBlocks(String md) {
-  final out = <(bool, String)>[];
-  final parts = md.split(RegExp(r'^ *```[^\n]*\n?', multiLine: true));
-  for (final (i, p) in parts.indexed) {
-    final t = i.isOdd ? p.replaceFirst(RegExp(r'\n$'), '') : p.trim();
-    if (t.isNotEmpty) out.add((i.isOdd, t));
-  }
-  return out;
-}
-
-/// Una línea de prosa: títulos (#), viñetas (- / *), **negrita** y `código` en color.
-TextSpan mdLine(String line) {
-  final h = RegExp(r'^#{1,6} +').firstMatch(line);
-  if (h != null) {
-    return TextSpan(
-      text: line.substring(h.end),
-      style: TextStyle(color: Px.accent),
-    );
-  }
-  final quote = line.startsWith('> ');
-  final text = line.replaceFirstMapped(RegExp(r'^( *)[-*] +'), (m) => '${m[1]}• ').replaceFirst(RegExp(r'^> '), '▎ ');
-  final spans = <TextSpan>[];
-  var at = 0;
-  for (final m in RegExp(r'\*\*(.+?)\*\*|`([^`]+)`|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])').allMatches(text)) {
-    spans
-      ..add(TextSpan(text: text.substring(at, m.start)))
-      ..add(
-        TextSpan(
-          text: m[1] ?? m[2] ?? m[3],
-          style: m[3] != null
-              ? const TextStyle(fontStyle: FontStyle.italic)
-              : TextStyle(color: m[1] != null ? Px.accent : Px.dimText),
-        ),
-      );
-    at = m.end;
-  }
-  return TextSpan(
-    children: [
-      ...spans,
-      TextSpan(
-        text: text.substring(at),
-        style: quote ? TextStyle(color: Px.dimText) : null,
-      ),
-    ],
   );
 }
 
@@ -1260,57 +1214,6 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     );
   }
 
-  /// Respuesta de Claude: prosa con formato y bloques de código en recuadro, con COPIAR adentro.
-  Widget _markdown(String md) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      for (final (code, t) in mdBlocks(md))
-        code
-            ? Container(
-                margin: const EdgeInsets.symmetric(vertical: 4),
-                padding: const EdgeInsets.all(8),
-                decoration: Px.box(),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: PixelTile(
-                        label: 'COPIAR',
-                        // Android 13+ ya avisa que se copió
-                        onTap: () => Clipboard.setData(ClipboardData(text: t)),
-                      ),
-                    ),
-                    if (isMermaid(t)) ...[
-                      const SizedBox(height: 4),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: PixelTile(
-                          label: 'VER DIAGRAMA',
-                          onTap: () => showPixelDialog(context, 'DIAGRAMA', (_) => MermaidView(code: t)),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 4),
-                    // largo: se desliza de costado en vez de partir los comandos
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Text(t, style: Px.code),
-                    ),
-                  ],
-                ),
-              )
-            : Text.rich(
-                TextSpan(
-                  children: [
-                    for (final (i, l) in t.split('\n').indexed) ...[if (i > 0) const TextSpan(text: '\n'), mdLine(l)],
-                  ],
-                ),
-                style: Px.text,
-              ),
-    ],
-  );
-
   /// Mensaje de grill-me enmarcado (borde de acento): tocar o confirmar abre [_grill].
   Widget _grillFrame(String id, String cwd, String t) {
     final n = grillQuestions(t).length;
@@ -1331,7 +1234,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _markdown(t),
+                      MdView(t),
                       const SizedBox(height: 4),
                       Text(
                         '> RESPONDER GRILL-ME ($n preguntas)',
@@ -1609,7 +1512,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                       builder: (ctx) => Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: Focus.of(ctx).hasFocus ? Px.box() : null,
-                        child: _markdown(t),
+                        child: MdView(t),
                       ),
                     ),
                   ),
