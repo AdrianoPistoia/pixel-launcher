@@ -490,21 +490,31 @@ class Engine {
   Future<void> _git(Map<String, dynamic> m) async {
     final cwd = realCwd('${m['cwd'] ?? ''}');
     Future<Map?> git(String args) => runShell('git -C ${sq(cwd)} $args 2>&1');
+    void fail(String e) => emit({'op': 'git', 'req': m['req'], 'error': e});
     final show = m['show'];
     if (show != null) {
       // detalle de un commit (el hash se valida: va a un shell)
-      if (show is! String || !RegExp(r'^[0-9a-f]{7,40}$').hasMatch(show)) {
-        return emit({'op': 'git', 'req': m['req'], 'error': 'hash inválido'});
+      if (show is! String || !RegExp(r'^[0-9a-f]{7,40}$').hasMatch(show)) return fail('hash inválido');
+      final file = m['file'];
+      if (file is String) {
+        // diff de un archivo del commit (la ruta va entre comillas y tras `--`)
+        final r = await git('show --format= $show -- ${sq(file)} | head -c 60000');
+        return emit({'op': 'git', 'req': m['req'], 'diff': '${r?['out']}'.trimRight()});
       }
-      final r = await git('show --stat --date=iso --format=%H%n%an%n%ad%n%n%B $show');
+      final r = await git('show --numstat --date=iso --format=%H%x1f%an%x1f%ad%x1f%B%x1e $show');
       return emit({'op': 'git', 'req': m['req'], 'show': '${r?['out']}'.trimRight()});
     }
     final b = await git('rev-parse --abbrev-ref HEAD');
-    if (b?['code'] != 0) {
-      return emit({'op': 'git', 'req': m['req'], 'error': '${b?['out']}'.trim().split('\n').first});
-    }
+    if (b?['code'] != 0) return fail('${b?['out']}'.trim().split('\n').first);
+    // límite de commits y rama a mostrar (null = todas); los dos se validan porque van a un shell
+    final n = m['limit'] is int ? (m['limit'] as int).clamp(20, 3000) : 120;
+    final ref = m['ref'];
+    final scope = ref is String && RegExp(r'^[\w][\w./@+-]*$').hasMatch(ref) ? ref : '--all';
     final st = await git('status -sb'), lg = await git('log --graph --decorate --oneline --all -n 60');
-    final gr = await runShell('git -C ${sq(cwd)} log --all --date-order -n 120 --format=${sq(gitLogFormat)} 2>/dev/null');
+    final gr = await runShell('git -C ${sq(cwd)} log $scope --date-order -n $n --format=${sq(gitLogFormat)} 2>/dev/null');
+    final br = await runShell(
+      "git -C ${sq(cwd)} for-each-ref --format='%(refname:short)' refs/heads refs/remotes 2>/dev/null",
+    );
     emit({
       'op': 'git',
       'req': m['req'],
@@ -512,6 +522,7 @@ class Engine {
       'status': '${st?['out']}'.trimRight(),
       'log': '${lg?['out']}'.trimRight(),
       'graph': '${gr?['out']}',
+      'branches': '${br?['out']}'.trim(),
     });
   }
 }

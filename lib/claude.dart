@@ -484,11 +484,16 @@ class Bridge extends ChangeNotifier {
 
   final _git = <String, Completer<Map>>{};
 
-  /// Rama, estado e historial del repo de [cwd] (lo corre el puente en Debian): {branch, status, log, graph}.
-  Future<Map> gitInfo(String cwd) => _gitReq({'cwd': cwd});
+  /// Rama, estado e historial del repo de [cwd] (lo corre el puente en Debian): {branch, status, log, graph, branches}.
+  /// [limit] commits del árbol y [ref] para ver una sola rama (null = todas).
+  Future<Map> gitInfo(String cwd, {int? limit, String? ref}) => _gitReq({'cwd': cwd, 'limit': ?limit, 'ref': ?ref});
 
-  /// Detalle de un commit (`git show --stat`) del repo de [cwd].
+  /// Detalle de un commit (`git show --numstat`, sin parsear) del repo de [cwd].
   Future<String> gitShow(String cwd, String hash) async => '${(await _gitReq({'cwd': cwd, 'show': hash}))['show']}';
+
+  /// Diff de un archivo dentro de un commit.
+  Future<String> gitDiff(String cwd, String hash, String file) async =>
+      '${(await _gitReq({'cwd': cwd, 'show': hash, 'file': file}))['diff']}';
 
   Future<Map> _gitReq(Map<String, dynamic> m) async {
     if (!connected) throw 'El puente no está conectado.';

@@ -5,6 +5,7 @@ GitCommit c(String h, [List<String> p = const [], String refs = '']) =>
     GitCommit(hash: h, parents: p, author: 'a', time: 0, refs: parseRefs(refs), subject: 's$h');
 
 void main() {
+  gitHelpersTests();
   test('parseRefs: HEAD, ramas, remotas y tags', () {
     final r = parseRefs('HEAD -> main, tag: v1, origin/main, dev');
     expect(r.map((x) => x.kind), [RefKind.head, RefKind.tag, RefKind.remote, RefKind.branch]);
@@ -56,5 +57,54 @@ void main() {
   test('layoutGraph: un padre fuera de lo cargado deja el carril colgando sin romper', () {
     final rows = layoutGraph([c('b', ['zzz'])]);
     expect(rows.single.segs, [const GraphSeg(0, .5, 0, 1, 0)]);
+  });
+}
+
+void gitHelpersTests() {
+  test('ago: unidades y casos borde', () {
+    expect(ago(1000, 970), 'ahora');
+    expect(ago(1000, 1000 - 300), 'hace 5 min');
+    expect(ago(100000, 100000 - 7300), 'hace 2 h');
+    expect(ago(1000000, 1000000 - 86400 * 3), 'hace 3 d');
+    expect(ago(100000000, 100000000 - 86400 * 90), 'hace 3 m');
+    expect(ago(100000000, 100000000 - 86400 * 800), 'hace 2 a');
+    expect(ago(1000, 0), '');
+  });
+
+  test('pushedHashes: remotas y sus ancestros; lo de arriba queda local', () {
+    final l = [
+      c('c', ['b'], 'HEAD -> main'),
+      c('b', ['a'], 'origin/main'),
+      c('a'),
+      c('x', ['a'], 'dev'),
+    ];
+    expect(pushedHashes(l), {'b', 'a'});
+  });
+
+  test('laneWidth: ideal con pocos carriles, achica con muchos y no baja del mínimo', () {
+    expect(laneWidth(3, 120), 14);
+    expect(laneWidth(12, 120), 10);
+    expect(laneWidth(40, 120), 6);
+  });
+
+  test('parseStatus: rama, upstream, ahead/behind y archivos', () {
+    final s = parseStatus('## main...origin/main [ahead 2, behind 1]\n M lib/a.dart\nM  b.dart\nMM c.dart\n?? n.txt');
+    expect((s.branch, s.upstream, s.ahead, s.behind), ('main', 'origin/main', 2, 1));
+    expect(s.files.length, 4);
+    expect(s.files[0].modified && !s.files[0].staged, isTrue);
+    expect(s.files[1].staged && !s.files[1].modified, isTrue);
+    expect(s.files[2].staged && s.files[2].modified, isTrue);
+    expect(s.files[3].untracked, isTrue);
+    final t = parseStatus('## dev');
+    expect((t.branch, t.upstream, t.clean), ('dev', null, true));
+    expect(parseStatus('## No commits yet on main').branch, 'main');
+    expect(parseStatus('## x...origin/x [gone]').upstream, 'origin/x');
+  });
+
+  test('parseCommitDetail y parseNumstat', () {
+    final d = parseCommitDetail('abc\x1fAna\x1f2026-01-01 10:00:00 -0300\x1fAsunto\n\ncuerpo\x1e\n\n3\t1\tlib/a.dart\n-\t-\timg.png\n');
+    expect((d.hash, d.author, d.message), ('abc', 'Ana', 'Asunto\n\ncuerpo'));
+    expect(d.files.map((f) => (f.path, f.add, f.del)), [('lib/a.dart', 3, 1), ('img.png', null, null)]);
+    expect(parseCommitDetail('abc').files, isEmpty);
   });
 }

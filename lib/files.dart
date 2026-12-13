@@ -11,6 +11,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'apps.dart';
 import 'claude.dart';
 import 'gitgraph.dart';
+import 'markdown.dart' show highlight;
 import 'ui.dart';
 
 // Archivos que genera Claude en la sesión (Write): se traen del puente y se abren con otra app.
@@ -454,7 +455,26 @@ class _HtmlPaneState extends State<HtmlPane> {
   }
 }
 
-/// Vista GIT de TERMINAL: rama, estado e historial del repo de la sesión (lo corre el puente).
+/// Lo que la vista GIT dibuja de una respuesta del engine: se parsea y acomoda una sola vez.
+class _GitView {
+  _GitView(Map r)
+    : branch = '${r['branch']}',
+      status = parseStatus('${r['status']}'),
+      log = '${r['log']}',
+      graph = r['graph'] is String ? layoutGraph(parseGitLog(r['graph'] as String)) : const [],
+      branches = '${r['branches'] ?? ''}'.split('\n').map((e) => e.trim()).where((e) => e.isNotEmpty && !e.endsWith('/HEAD')).toList() {
+    pushed = pushedHashes([for (final g in graph) g.commit]);
+    lanes = graphWidth(graph);
+  }
+  final String branch, log;
+  final GitStatus status;
+  final List<GraphRow> graph;
+  final List<String> branches;
+  late final Set<String> pushed;
+  late final int lanes;
+}
+
+/// Vista GIT de TERMINAL: rama, estado y árbol de commits del repo de la sesión (lo corre el engine).
 class GitPane extends StatefulWidget {
   const GitPane({super.key, required this.cwd});
 
@@ -465,17 +485,45 @@ class GitPane extends StatefulWidget {
 }
 
 class _GitPaneState extends State<GitPane> {
-  late Future<Map> info = bridge.gitInfo(widget.cwd);
+  static const _page = 120; // commits por tanda
+  static const _gitRow = 56.0; // alto de una fila del árbol
+  static const _gitGraphMax = 120.0; // ancho máximo del dibujo; con más carriles se angostan
+
+  int limit = _page;
+  String? ref; // una sola rama (null = todas)
+  String? selected; // hash del commit abierto
+  late Future<_GitView> view = _load();
+
+  Future<_GitView> _load() => bridge.gitInfo(widget.cwd, limit: limit, ref: ref).then(_GitView.new);
+
+  void _reload() => setState(() => view = _load());
 
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      PixelTile(label: 'REFRESCAR', onTap: () => setState(() => info = bridge.gitInfo(widget.cwd))),
+      FutureBuilder<_GitView>(
+        future: view,
+        builder: (context, snap) => Row(
+          children: [
+            PixelTile(label: 'REFRESCAR', onTap: _reload),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: PixelTile(
+                  label: 'VER: ${ref ?? 'TODAS'}',
+                  onTap: () => _pickRef(snap.data?.branches ?? const []),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
       const SizedBox(height: 8),
       Expanded(
-        child: FutureBuilder<Map>(
-          future: info,
+        child: FutureBuilder<_GitView>(
+          future: view,
           builder: (context, snap) {
             if (snap.hasError) {
               final e = snap.error;
@@ -484,50 +532,30 @@ class _GitPaneState extends State<GitPane> {
                 style: Px.text.copyWith(color: Px.dimText),
               );
             }
-            final r = snap.data;
-            if (r == null) return Text('cargando…', style: Px.text.copyWith(color: Px.dimText));
+            final v = snap.data;
+            if (v == null) return Text('cargando…', style: Px.text.copyWith(color: Px.dimText));
             final small = Px.text.copyWith(fontSize: Px.sz(16));
-            final graph = r['graph'] is String ? layoutGraph(parseGitLog(r['graph'] as String)) : <GraphRow>[];
-            final lanes = min(graphWidth(graph), 8); // más carriles que eso se recortan
+            final more = v.graph.length >= limit; // si vino justo el límite, puede haber más
             return ListView.builder(
               padding: const EdgeInsets.only(right: Px.unit * 2, bottom: Px.unit * 2),
               // sin árbol (puente viejo): el historial en texto de siempre
-              itemCount: 2 + (graph.isEmpty ? 1 : graph.length),
+              itemCount: 1 + (v.graph.isEmpty ? 1 : v.graph.length + (more ? 1 : 0)),
               itemBuilder: (context, i) {
-                if (i == 0) {
+                if (i == 0) return _header(v);
+                if (v.graph.isEmpty) return Text(v.log, style: small);
+                if (i > v.graph.length) {
                   return Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text('RAMA: ${r['branch']}', style: Px.text.copyWith(color: Px.accent)),
+                    padding: const EdgeInsets.only(top: 4),
+                    child: PixelTile(
+                      label: 'CARGAR MÁS (+$_page)',
+                      onTap: () {
+                        limit += _page;
+                        _reload();
+                      },
+                    ),
                   );
                 }
-                if (i == 1) return Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('${r['status']}', style: small));
-                if (graph.isEmpty) return Text('${r['log']}', style: small);
-                final row = graph[i - 2], c = row.commit;
-                final head = c.refs.any((x) => x.kind == RefKind.head);
-                final refs = c.refs.map((x) => '[$x] ').join();
-                return SizedBox(
-                  height: _gitRow,
-                  child: Row(
-                    children: [
-                      ClipRect(
-                        child: CustomPaint(
-                          size: Size(lanes * _gitLane, _gitRow),
-                          painter: GraphPainter(row, _gitLane, head: head),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: PixelTile(
-                            label: '$refs${c.subject}',
-                            onTap: () => _detail(c),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
+                return _row(v, v.graph[i - 1]);
               },
             );
           },
@@ -536,26 +564,228 @@ class _GitPaneState extends State<GitPane> {
     ],
   );
 
-  static const _gitRow = 44.0; // alto de una fila del árbol
-  static const _gitLane = 14.0; // ancho de un carril
+  /// Rama actual, cuánto adelanta/atrasa respecto de origin y resumen de archivos; tocarlo lista los archivos.
+  Widget _header(_GitView v) {
+    final s = v.status;
+    final nMod = s.files.where((f) => f.modified || f.staged).length, nNew = s.files.where((f) => f.untracked).length;
+    final sync = [
+      if (s.ahead > 0) '↑${s.ahead}',
+      if (s.behind > 0) '↓${s.behind}',
+    ].join(' ');
+    final summary = s.clean
+        ? 'LIMPIO'
+        : [if (nMod > 0) '$nMod CON CAMBIOS', if (nNew > 0) '$nNew SIN SEGUIMIENTO'].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: PixelTile(
+        label: 'RAMA ${s.branch.isEmpty ? v.branch : s.branch}${s.upstream == null ? '' : ' → ${s.upstream}'}'
+            '${sync.isEmpty ? '' : '  $sync'}\n$summary',
+        maxLines: 2,
+        onTap: () => _statusDialog(s),
+      ),
+    );
+  }
 
-  /// Detalle de un commit: autor, fecha, mensaje completo y archivos tocados (`git show --stat`).
-  void _detail(GitCommit c) => showPixelDialog<void>(
+  Widget _chip(GitRef r) {
+    final (bg, label) = switch (r.kind) {
+      RefKind.head => (Px.accent, r.name == 'HEAD' ? 'HEAD' : '▸${r.name}'),
+      RefKind.branch => (Px.lane(2), r.name),
+      RefKind.remote => (Px.dimText, r.name),
+      RefKind.tag => (Px.lane(5), '#${r.name}'),
+    };
+    return Container(
+      margin: const EdgeInsets.only(right: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      color: bg,
+      child: Text(label, style: Px.text.copyWith(fontSize: Px.sz(14), color: Px.bg), maxLines: 1),
+    );
+  }
+
+  Widget _row(_GitView v, GraphRow row) {
+    final c = row.commit;
+    final head = c.refs.any((x) => x.kind == RefKind.head);
+    final lane = laneWidth(v.lanes, _gitGraphMax);
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final meta = [c.short, c.author, ago(now, c.time)].where((e) => e.isNotEmpty).join(' · ');
+    return SizedBox(
+      height: _gitRow,
+      child: Row(
+        children: [
+          ClipRect(
+            child: CustomPaint(
+              size: Size(v.lanes * lane, _gitRow),
+              painter: GraphPainter(row, lane, head: head),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: PixelTile(label: c.subject, selected: selected == c.hash, onTap: () => _detail(c)),
+                ),
+                SizedBox(
+                  height: 18,
+                  child: ClipRect(
+                    child: Row(
+                      children: [
+                        for (final r in c.refs.take(3)) _chip(r),
+                        if (c.refs.length > 3) Text('+${c.refs.length - 3} ', style: Px.text.copyWith(fontSize: Px.sz(14), color: Px.dimText)),
+                        if (!v.pushed.contains(c.hash))
+                          Text('↑ ', style: Px.text.copyWith(fontSize: Px.sz(14), color: Px.accent)),
+                        Flexible(
+                          child: Text(
+                            meta,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Px.text.copyWith(fontSize: Px.sz(14), color: Px.dimText),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _pickRef(List<String> branches) => showPixelMenu(context, 'VER RAMA', [
+    ('TODAS', () {
+      ref = null;
+      limit = _page;
+      _reload();
+    }),
+    for (final b in branches)
+      (b, () {
+        ref = b;
+        limit = _page;
+        _reload();
+      }),
+  ]);
+
+  /// Archivos del working tree (modificados, en stage y sin seguimiento).
+  void _statusDialog(GitStatus s) => showPixelDialog<void>(
     context,
-    c.short,
-    (_) => FutureBuilder<String>(
-      future: bridge.gitShow(widget.cwd, c.hash),
-      builder: (context, snap) => ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.6),
-        child: SingleChildScrollView(
-          child: Text(
-            snap.hasError
-                ? '${snap.error}'
-                : snap.data ?? 'cargando…',
-            style: Px.code.copyWith(color: snap.hasData ? Px.fg : Px.dimText),
+    'ESTADO',
+    (ctx) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (s.clean) Text('Sin cambios.', style: Px.text.copyWith(color: Px.dimText)),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.5),
+          child: SingleChildScrollView(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  for (final f in s.files)
+                    TextSpan(
+                      text: '${f.untracked ? '?' : f.staged && f.modified ? 'M+' : f.staged ? 'S' : 'M'} ${f.path}\n',
+                      style: Px.code.copyWith(color: f.untracked ? Px.dimText : f.staged ? Px.lane(0) : Px.lane(5)),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
+        const SizedBox(height: 8),
+        PixelTile(autofocus: true, label: 'CERRAR', onTap: () => Navigator.pop(ctx)),
+      ],
+    ),
+  );
+
+  /// Detalle de un commit: encabezado, mensaje y archivos con +/−; tocar un archivo muestra su diff.
+  void _detail(GitCommit c) {
+    setState(() => selected = c.hash);
+    showPixelDialog<void>(
+      context,
+      c.short,
+      (ctx) => FutureBuilder<String>(
+        future: bridge.gitShow(widget.cwd, c.hash),
+        builder: (context, snap) {
+          if (snap.hasError) return Text('${snap.error}', style: Px.text.copyWith(color: Px.dimText));
+          if (!snap.hasData) return Text('cargando…', style: Px.text.copyWith(color: Px.dimText));
+          final d = parseCommitDetail(snap.data!);
+          final dim = Px.text.copyWith(fontSize: Px.sz(16), color: Px.dimText);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('${d.author} · ${d.date}', style: dim),
+              if (c.refs.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Wrap(runSpacing: 4, children: [for (final r in c.refs) _chip(r)]),
+              ],
+              const SizedBox(height: 8),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.45),
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(d.message, style: Px.text),
+                      const SizedBox(height: 8),
+                      Text('${d.files.length} ARCHIVOS', style: Px.text.copyWith(color: Px.accent)),
+                      for (final f in d.files)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: PixelTile(
+                            label: '${f.add == null ? 'bin' : '+${f.add} −${f.del}'}  ${f.path}',
+                            maxLines: 2,
+                            onTap: () => _diff(c, f.path),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  PixelTile(autofocus: true, label: 'COPIAR HASH', onTap: () => Clipboard.setData(ClipboardData(text: c.hash))),
+                  const SizedBox(width: 8),
+                  PixelTile(label: 'CERRAR', onTap: () => Navigator.pop(ctx)),
+                ],
+              ),
+            ],
+          );
+        },
       ),
+    );
+  }
+
+  /// Diff de un archivo de un commit, con el resaltado de diffs del chat.
+  void _diff(GitCommit c, String file) => showPixelDialog<void>(
+    context,
+    baseName(file),
+    (ctx) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        FutureBuilder<String>(
+          future: bridge.gitDiff(widget.cwd, c.hash, file),
+          builder: (context, snap) => ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.55),
+            child: SingleChildScrollView(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: snap.hasData
+                    ? Text.rich(TextSpan(children: highlight(snap.data!.isEmpty ? '(sin cambios de texto)' : snap.data!, 'diff')))
+                    : Text(snap.hasError ? '${snap.error}' : 'cargando…', style: Px.code.copyWith(color: Px.dimText)),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        PixelTile(autofocus: true, label: 'CERRAR', onTap: () => Navigator.pop(ctx)),
+      ],
     ),
   );
 }

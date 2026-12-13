@@ -194,7 +194,7 @@ class GraphPainter extends CustomPainter {
       );
     }
     final c = at(row.col, .5);
-    final r = head ? 6.0 : 4.0;
+    final r = min(head ? 6.0 : 4.0, lane / 2 + 1); // con carriles angostos el nodo se achica
     final box = Rect.fromCenter(center: c, width: r * 2, height: r * 2);
     canvas.drawRect(
       box,
@@ -214,3 +214,107 @@ class GraphPainter extends CustomPainter {
   bool shouldRepaint(GraphPainter o) => o.row != row || o.lane != lane || o.head != head;
 }
 
+
+/// "hace 5 min", "hace 3 d"… de [time] (segundos desde 1970) respecto de [now].
+String ago(int now, int time) {
+  final s = now - time;
+  if (time <= 0) return '';
+  if (s < 60) return 'ahora';
+  if (s < 3600) return 'hace ${s ~/ 60} min';
+  if (s < 86400) return 'hace ${s ~/ 3600} h';
+  if (s < 86400 * 30) return 'hace ${s ~/ 86400} d';
+  if (s < 86400 * 365) return 'hace ${s ~/ (86400 * 30)} m';
+  return 'hace ${s ~/ (86400 * 365)} a';
+}
+
+/// Hashes ya pusheados: los commits de una rama remota (origin/*) y todos sus ancestros que están en [commits].
+/// Anda en una pasada porque los hijos vienen antes que los padres.
+Set<String> pushedHashes(List<GitCommit> commits) {
+  final pushed = <String>{};
+  for (final c in commits) {
+    if (c.refs.any((r) => r.kind == RefKind.remote)) pushed.add(c.hash);
+    if (pushed.contains(c.hash)) pushed.addAll(c.parents);
+  }
+  return pushed;
+}
+
+/// Ancho de un carril para que [lanes] carriles entren en [maxWidth] sin pasar de [ideal] ni bajar de [min].
+double laneWidth(int lanes, double maxWidth, {double ideal = 14, double min = 6}) =>
+    (maxWidth / max(1, lanes)).clamp(min, ideal).toDouble();
+
+/// Archivo del working tree según `git status -sb`: [code] son las dos letras de XY.
+class StatusFile {
+  const StatusFile(this.code, this.path);
+  final String code;
+  final String path;
+  bool get untracked => code == '??';
+  bool get staged => !untracked && code[0] != ' ';
+  bool get modified => !untracked && code[1] != ' ';
+}
+
+class GitStatus {
+  const GitStatus(this.branch, this.upstream, this.ahead, this.behind, this.files);
+  final String branch;
+  final String? upstream; // origin/main, o null si la rama no sigue a ninguna
+  final int ahead, behind;
+  final List<StatusFile> files;
+  bool get clean => files.isEmpty;
+}
+
+/// Salida de `git status -sb`: "## main...origin/main [ahead 1, behind 2]" y un archivo por línea.
+GitStatus parseStatus(String out) {
+  var branch = '', ahead = 0, behind = 0;
+  String? upstream;
+  final files = <StatusFile>[];
+  for (final l in out.split('\n')) {
+    if (l.startsWith('## ')) {
+      var h = l.substring(3);
+      final br = RegExp(r' \[(.*)\]$').firstMatch(h);
+      if (br != null) {
+        h = h.substring(0, br.start);
+        ahead = int.tryParse(RegExp(r'ahead (\d+)').firstMatch(br[1]!)?[1] ?? '') ?? 0;
+        behind = int.tryParse(RegExp(r'behind (\d+)').firstMatch(br[1]!)?[1] ?? '') ?? 0;
+      }
+      final i = h.indexOf('...');
+      branch = i < 0 ? h : h.substring(0, i);
+      upstream = i < 0 ? null : h.substring(i + 3);
+      if (branch.startsWith('No commits yet on ')) branch = branch.substring(18);
+    } else if (l.length > 3) {
+      files.add(StatusFile(l.substring(0, 2), l.substring(3)));
+    }
+  }
+  return GitStatus(branch, upstream, ahead, behind, files);
+}
+
+/// Archivo tocado por un commit (`git show --numstat`); [add]/[del] son null en los binarios.
+class FileStat {
+  const FileStat(this.path, this.add, this.del);
+  final String path;
+  final int? add, del;
+}
+
+List<FileStat> parseNumstat(String out) => [
+  for (final l in out.split('\n'))
+    if (l.split('\t') case [final a, final d, ...final p] when p.isNotEmpty)
+      FileStat(p.join('\t'), int.tryParse(a), int.tryParse(d)),
+];
+
+/// Detalle de un commit: encabezado más archivos.
+class CommitDetail {
+  const CommitDetail(this.hash, this.author, this.date, this.message, this.files);
+  final String hash, author, date, message;
+  final List<FileStat> files;
+}
+
+/// Salida de `show --numstat --format=%H%x1f%an%x1f%ad%x1f%B%x1e`.
+CommitDetail parseCommitDetail(String out) {
+  final i = out.indexOf('\x1e');
+  final f = (i < 0 ? out : out.substring(0, i)).split('\x1f');
+  return CommitDetail(
+    f.isNotEmpty ? f[0].trim() : '',
+    f.length > 1 ? f[1] : '',
+    f.length > 2 ? f[2] : '',
+    f.length > 3 ? f.sublist(3).join('\x1f').trim() : '',
+    i < 0 ? const [] : parseNumstat(out.substring(i + 1)),
+  );
+}
