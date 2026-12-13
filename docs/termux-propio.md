@@ -44,3 +44,9 @@ Por medir: si el redirect del navegador llega a un puerto local o solo da códig
 - Login por el flujo de arriba: `tail -f in.txt | claude auth login > login.log` (mkfifo da Permission denied en /data/local/tmp; `tail -f` de un archivo sirve de stdin). El navegador del teléfono NO vuelve solo: muestra un código `<code>#<state>` que se pega en `in.txt`. Tras eso `claude auth status` → `loggedIn: true`, claude.ai, vence en ~4 semanas.
 - `claude -p "…" --output-format stream-json --verbose`: init, respuesta "hola", rate_limit_event y result en 8 s, con tools y plugins cargados. Es lo que hoy hace `bridge.js`.
 - Con `$HOME` en /data/local/tmp/s1/h (por ahora). Falta: HOME definitivo, ejecutar desde el launcher en vez de a mano, `--input-format stream-json` interactivo, bash/git/rg, persistencia tras reinicio, pantalla apagada.
+
+## S4 medido (2026-12-13): ubicación definitiva `/data/local/tmp/pixel`
+- Layout: `pixel/lib` (claude + loader y 5 libs glibc), `pixel/bin` (bash/git/rg, pendiente), `pixel/home` (HOME: `.claude`, credenciales).
+- Con `HOME=/data/local/tmp/pixel/home`: `claude --version` → 2.1.331 y `auth status` → loggedIn true (credenciales copiadas de la prueba S1; se borró `/data/local/tmp/s1` y `/sdcard/Download/s1`).
+- Dueño `shell:shell` fuera de `/data/user/0/<app>`: limpiar datos de la app no lo toca (por diseño de Android; no se probó a mano para no romper el server). Reinicio del teléfono: pendiente de pedir al usuario (paso 8).
+- Ojo: el espacio libre en /data es ~84 GB; el binario ocupa 397 MB.
