@@ -38,3 +38,9 @@ Flujo propuesto, todo desde un botón LOGIN y un diálogo del launcher (el serve
 3. Si el navegador vuelve solo con el código (callback), `claude auth status` pasa a logueado: el diálogo se cierra. Si pide código, el diálogo ofrece pegarlo: `echo <código> > $H/login.in`.
 4. Se confirma con `claude auth status`; las credenciales quedan en `$HOME/.claude/`. LOGOUT = `claude auth logout`.
 Por medir: si el redirect del navegador llega a un puerto local o solo da código para pegar, y el tiempo del intercambio con el proxy (necesita el server reiniciado con el APK nuevo).
+
+## S3 medido (2026-12-13): login y sesión completa SIN proot ni Termux
+- Con el server reiniciado (proxy CONNECT): `claude -p` con API key falsa responde `Invalid API key` en 12 s (antes se colgaba).
+- Login por el flujo de arriba: `tail -f in.txt | claude auth login > login.log` (mkfifo da Permission denied en /data/local/tmp; `tail -f` de un archivo sirve de stdin). El navegador del teléfono NO vuelve solo: muestra un código `<code>#<state>` que se pega en `in.txt`. Tras eso `claude auth status` → `loggedIn: true`, claude.ai, vence en ~4 semanas.
+- `claude -p "…" --output-format stream-json --verbose`: init, respuesta "hola", rate_limit_event y result en 8 s, con tools y plugins cargados. Es lo que hoy hace `bridge.js`.
+- Con `$HOME` en /data/local/tmp/s1/h (por ahora). Falta: HOME definitivo, ejecutar desde el launcher en vez de a mano, `--input-format stream-json` interactivo, bash/git/rg, persistencia tras reinicio, pantalla apagada.
