@@ -63,3 +63,9 @@ Por medir: si el redirect del navegador llega a un puerto local o solo da códig
 - `ShellClient.stream(cmd)` devuelve un `ShellStream` (`write`, `closeStdin`, `next`, `close`); `readFrame` es testeable sin Android.
 - Test JVM: 12 tests en `ShellClientTest` (4 nuevos de tramas), todos pasan (`./gradlew :app:testDebugUnitTest`, sin `--offline`: necesita bajar junit).
 - SIN medir en vivo: `Server.java` corre desde el APK instalado, hace falta APK nuevo + reiniciar el server.
+
+## S7 (2026-12-13): Bridge contra el server propio (paso 5)
+- `lib/engine.dart` es el port a Dart de `termux/bridge.js`: mismos mensajes `{op: …}` (sessions, hello, open, send, stop, rename, delete, close, file, git), así `Bridge` casi no cambió. Lanza claude con `streamOpen` (MainActivity → `ShellClient.stream`) y recibe las tramas como `chan.invokeMethod("stream", …)`.
+- `Bridge._connect` usa el engine si el server propio está andando y `claude --version` responde desde `$pixelRoot`; si no, cae al puente de Termux (se saca en el paso 9).
+- Cambios de comportamiento: (a) registro de sesiones en SharedPreferences (`engine_sessions`), no en `sessions.json`; (b) cwd `/root/...` de Debian se mapea a `$pixelRoot/root/...`, las sesiones viejas no tienen transcript acá; (c) SIN hook `guard.js` (necesitaba node, que no existe): lecturas con `--allowedTools Read Glob Grep LS` y push forzado negado con `--disallowedTools`; (d) solo la skill start-from-project-session en el plugin (build-apk era de Termux); (e) `NO_PROXY=127.0.0.1` para que claude llegue al MCP del launcher (puerto 8766, medido: el shell lo alcanza, 401 sin token).
+- Pendiente de medir en vivo (necesita APK + server reiniciado): sesión completa con `send`, permisos por el MCP, adjuntos, `--resume`, DETENER (control_request interrupt), stderr (hoy se descarta).

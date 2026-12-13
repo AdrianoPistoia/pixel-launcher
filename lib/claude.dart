@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'apps.dart';
+import 'engine.dart';
+import 'install.dart';
 import 'pad.dart';
 import 'projects.dart';
 import 'tabs.dart';
@@ -164,7 +166,8 @@ class Bridge extends ChangeNotifier {
   }
 
   Socket? _socket;
-  bool get connected => _socket != null;
+  Engine? _engine; // sin Termux: claude corre por el server propio (lib/engine.dart)
+  bool get connected => _socket != null || _engine != null;
   List<Map<String, dynamic>> sessions = [];
   final events = <String, List<Map<String, dynamic>>>{}; // id → eventos de stream-json
   final busy = <String>{}; // sesiones con un turno en curso
@@ -200,8 +203,26 @@ class Bridge extends ChangeNotifier {
 
   Future<bool> connect() => _connecting ??= _connect().whenComplete(() => _connecting = null);
 
+  /// ¿Hay claude instalado por el instalador propio y el server andando? Entonces no hace falta Termux.
+  Future<bool> _ownEngineReady() async {
+    if ((await shellStatus())?['backend'] != 'server') return false;
+    await installer.check();
+    return installer.version != null;
+  }
+
   Future<bool> _connect() async {
-    if (_socket != null) return true;
+    if (connected) return true;
+    if (await _ownEngineReady()) {
+      _engine = Engine(_msg);
+      _send({'op': 'hello'});
+      refreshSessions();
+      for (final MapEntry(key: id, value: cwd) in _open.entries) {
+        events[id] = [];
+        _send({'op': 'open', 'id': id, 'cwd': cwd});
+      }
+      say(null);
+      return true;
+    }
     if (_bridgeSource.isEmpty) _bridgeSource = await rootBundle.loadString('termux/bridge.js');
     try {
       final s = await Socket.connect(InternetAddress.loopbackIPv4, 8765, timeout: const Duration(seconds: 2));
@@ -229,6 +250,11 @@ class Bridge extends ChangeNotifier {
   /// Termux y espera hasta 15 s. Reiniciar corta las sesiones; se retoman con el próximo mensaje.
   Future<void> connectOrStart({bool restart = false}) async {
     say('Conectando…');
+    if (await connect()) {
+      if (_engine == null || !restart) return;
+      _drop();
+      if (await connect()) return;
+    }
     _restarted = restart; // un puente recién reiniciado ya es el nuevo: no reiniciar en bucle
     if (restart) {
       _drop();
@@ -258,12 +284,20 @@ class Bridge extends ChangeNotifier {
   void _drop() {
     _socket?.destroy();
     _socket = null;
+    _engine = null;
     busy.clear();
     live.clear();
     notifyListeners();
   }
 
-  void _send(Map<String, dynamic> m) => _socket?.writeln(jsonEncode(m));
+  void _send(Map<String, dynamic> m) {
+    final e = _engine;
+    if (e != null) {
+      e.handle(m);
+    } else {
+      _socket?.writeln(jsonEncode(m));
+    }
+  }
 
   void _line(String l) {
     final Map<String, dynamic> m;
@@ -272,6 +306,11 @@ class Bridge extends ChangeNotifier {
     } on FormatException {
       return;
     }
+    _msg(m);
+  }
+
+  /// Un mensaje del puente (Termux) o del engine propio.
+  void _msg(Map<String, dynamic> m) {
     final id = m['id'] as String?;
     switch (m['op']) {
       case 'sessions':
@@ -317,7 +356,7 @@ class Bridge extends ChangeNotifier {
         refreshSessions();
       case 'hello':
         final v = RegExp(r'const VERSION = (\d+)').firstMatch(_bridgeSource)?[1];
-        if ('${m['version']}' != v) _restartOld();
+        if (_engine == null && '${m['version']}' != v) _restartOld();
         // último aviso de límite que guardó el puente: el USO muestra datos reales aunque todavía no hayas mandado nada
         final saved = m['usage'];
         if (saved is Map && saved['info'] is Map) {
