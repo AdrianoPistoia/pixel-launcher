@@ -54,9 +54,12 @@ String? _writtenFile(Map b, Map? r) {
 /// y salió bien: se ofrece instalarlo con un toque.
 String? _builtApk(Map b, Map? r) {
   if (b['name'] != 'Bash' || r == null || r['is_error'] == true) return null;
-  final cmd = (b['input'] is Map ? (b['input'] as Map)['command'] : null) ?? '';
-  final m = RegExp(r'((?:/sdcard|/storage/emulated/0)/[^\s\x27"]*\.apk)\b').allMatches('$cmd').lastOrNull;
-  return m?[1];
+  final cmd = '${(b['input'] is Map ? (b['input'] as Map)['command'] : null) ?? ''}';
+  final m = RegExp(r'((?:/sdcard|/storage/emulated/0)/[^\s\x27"]*\.apk)\b').allMatches(cmd).lastOrNull;
+  if (m != null) return m[1];
+  // `cp build/app.apk /sdcard/Download/`: el destino es la carpeta y el archivo conserva el nombre
+  final c = RegExp(r'\bcp\s+(?:-\S+\s+)*\S*?([^/\s\x27"]+\.apk)\s+((?:/sdcard|/storage/emulated/0)/[^\s\x27";&|]*)').allMatches(cmd).lastOrNull;
+  return c == null ? null : '${c[2]!.replaceFirst(RegExp(r'/+$'), '')}/${c[1]}';
 }
 
 /// Sesión que creó `session_new` y salió bien: (id, carpeta), para ofrecer ir a ella.

@@ -137,6 +137,9 @@ void main() {
     final apks = lines.where((l) => l.$1 == Msg.apk).toList();
     expect(apks.length, 1);
     expect(apks.single.$2, '/sdcard/Download/app.apk');
+    // copiar a la carpeta (sin nombre de archivo en el destino) también ofrece el APK
+    final dir = chatLines([use('d', 'cd x && cp build/o/app-debug.apk /sdcard/Download/ && ls'), res('d')], cwd);
+    expect(dir.where((l) => l.$1 == Msg.apk).single.$2, '/sdcard/Download/app-debug.apk');
   });
 
   test('chat: tool en una línea relativa, errores cortos, pensamientos no', () {
