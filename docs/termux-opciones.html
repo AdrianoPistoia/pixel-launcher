@@ -41,6 +41,13 @@
 <h1>Alfa 2: ¿cómo dejamos de depender de Termux y proot?</h1>
 <p class="sub">Actualizado 2026-12-13. Basado en <code>termux/bridge.js</code>, <code>termux/setup.sh</code>, <code>spikes/termux/README.md</code> y la medición S1 (<code>docs/termux-propio.md</code>). La opción C ya está medida; el resto sigue siendo hipótesis.</p>
 
+<h2>Estado al 2026-12-13: C + D implementadas</h2>
+<div class="box ok">
+  <p><b>Hecho y medido en el teléfono:</b> claude corre sin proot por el server propio (uid 2000), en <code>/data/local/tmp/pixel/{bin,lib,home}</code>; el cuelgue de red era DNS y lo resuelve un proxy CONNECT del server; login por OAuth desde el launcher; sesión <code>stream-json</code> larga por el modo <code>__stream__</code> del server (reemplaza <code>bridge.js</code> con <code>lib/engine.dart</code>); bash y ripgrep estáticos (la tool Bash de claude exige un shell POSIX real); instalador de primer uso con sha256 (claude ~330 MB, no va en el APK); pantalla apagada 2 min sin cortar procesos; la instalación completa pesa ~400 MB.</p>
+  <p><b>Compilar el launcher también sin Termux:</b> proot (del paquete de Termux) + rootfs de Ubuntu 24.04 en <code>/data/local/tmp/pixel/build</code>, con JDK 21, Flutter 3.35.5, Android SDK 36 y aapt2 arm64. Un APK debug tarda ~2 min. La clave de firma debe ser la misma <code>debug.keystore</code> que usa la PC, o Android rechaza la actualización.</p>
+  <p><b>Falta:</b> git para claude en el teléfono (opciones: git de Debian con el loader glibc, de Alpine, o dejarlo en el módulo de Termux), medir tras reiniciar el teléfono, y las pruebas de <code>--resume</code> e importación de sesiones en vivo. Termux queda como módulo opcional (bloque al final de los pasos de TERMINAL).</p>
+</div>
+
 <h2>1. Qué necesitamos de verdad</h2>
 <p class="dim">Hoy Termux + proot resuelve tres cosas distintas con la misma herramienta pesada.</p>
 <div class="grid">
