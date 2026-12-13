@@ -10,6 +10,7 @@ import 'claude.dart';
 import 'files.dart';
 import 'github.dart';
 import 'install.dart';
+import 'lang.dart';
 import 'login.dart';
 import 'pad.dart';
 import 'projects.dart';
@@ -1808,7 +1809,9 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
   }
 
   /// Engranaje: uso del plan, modo auto, voz (se expande con sus opciones) y envío automático de la cola.
-  void _settings(String id) => showPixelDialog<void>(
+  void _settings(String id) {
+    loadReplyLang(); // el selector de idioma muestra lo guardado
+    showPixelDialog<void>(
     context,
     'Ajustes',
     (ctx) => StatefulBuilder(
@@ -1823,7 +1826,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
 
         Widget gap(Widget w) => Padding(padding: const EdgeInsets.only(top: 4), child: w);
         return ListenableBuilder(
-          listenable: tts,
+          listenable: Listenable.merge([tts, replyLang]),
           builder: (_, _) => Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1842,6 +1845,21 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                   label: auto ? 'AUTO: SÍ' : 'AUTO: NO',
                   maxLines: null,
                   onTap: () => change(() => tabStore.setConfig(widget.tab, {'auto': !auto})),
+                ),
+              ),
+              // idioma en que responde Claude (va al prompt de sistema; vale desde la próxima sesión que se abra)
+              gap(
+                PixelTile(
+                  label: 'RESPONDER EN: ${replyLangs[replyLang.value]!.$1}',
+                  maxLines: null,
+                  onTap: () async {
+                    await loadReplyLang();
+                    if (!ctx.mounted) return;
+                    showPixelMenu(ctx, 'Idioma de las respuestas de Claude', [
+                      for (final MapEntry(key: k, value: l) in replyLangs.entries)
+                        (l.$1, () => change(() => setReplyLang(k))),
+                    ]);
+                  },
                 ),
               ),
               // voz: lee la respuesta en voz alta y pide respuestas cortas (docs/terminal.md); al prenderla se despliegan sus opciones
@@ -1896,7 +1914,8 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
         );
       },
     ),
-  );
+    );
+  }
 
   /// claude.ai adentro de la pestaña (la web de las utilidades) y accesos a la app oficial:
   /// Android no deja meter la interfaz de otra app.

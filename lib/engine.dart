@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'apps.dart';
 import 'claude.dart';
 import 'install.dart';
+import 'lang.dart';
 
 /// Reemplazo en Dart de `termux/bridge.js`: habla el mismo protocolo de mensajes `{op: ...}` que consume
 /// `Bridge`, pero lanza claude por el server propio (modo stream, uid 2000) en vez de por Termux.
@@ -16,11 +17,6 @@ const _voice =
     '\n\n<voz>Respuesta para leer en voz alta: máximo 2 oraciones cortas, la conclusión primero, sin introducción ni resumen final. '
     'Sin markdown, tablas, listas, emojis ni código; no leas rutas, URLs ni comandos. Prohibido ofrecer ampliar, preguntar si querés '
     'algo más o proponer próximos pasos (salvo que falte un dato imprescindible).</voz>';
-const _style =
-    'En este chat cada comando se muestra como una caja con un TÍTULO. Al usar Bash (o cualquier tool con campo `description`) '
-    'completá siempre `description` con 3 a 6 palabras en español que digan el OBJETIVO del comando, no qué hace '
-    '(ej. "Instalar dependencias", "Ver qué ocupa espacio"). Ese título es lo que ve el usuario: no empieces los scripts '
-    'con comentarios que expliquen para qué son.';
 const _skill = '''---
 name: start-from-project-session
 description: Crear una sesión nueva de Claude en un proyecto de la lista de sesiones del launcher, con un primer mensaje que resume lo necesario de esta conversación. Usar cuando el usuario pida pasar el trabajo a otra sesión o proyecto, o escriba /start-from-project-session.
@@ -58,9 +54,10 @@ List<String> sessionArgs({
   required bool resume,
   required String mcpJson,
   required bool plugin,
+  String lang = 'es',
 }) => [
   '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-  '--append-system-prompt', _style,
+  '--append-system-prompt', stylePrompt(lang),
   if (plugin) ...['--plugin-dir', Engine.pluginDir],
   '--mcp-config', mcpJson, '--permission-prompt-tool', 'mcp__launcher__approve',
   '--add-dir', Engine.attachDir,
@@ -358,7 +355,7 @@ class Engine {
         },
       },
     });
-    final args = sessionArgs(id: id, resume: await _transcript(id, cwd) != null, mcpJson: mcp, plugin: _pluginOk);
+    final args = sessionArgs(id: id, resume: await _transcript(id, cwd) != null, mcpJson: mcp, plugin: _pluginOk, lang: await loadReplyLang());
     final cmd =
         'mkdir -p ${sq(cwd)} && cd ${sq(cwd)} && exec '
         '${claudeCmd(args.map(sq).join(' '))}';
@@ -419,7 +416,7 @@ class Engine {
     final id = s['id'] as String;
     if (s['custom'] != null || s['auto'] != null || !_titling.add(id)) return;
     final prompt =
-        'Poné un título corto (2 a 5 palabras, en español, sin comillas ni punto final) que diga de qué se trata esta conversación. '
+        'Poné un título corto (2 a 5 palabras, en ${titleLangName(await loadReplyLang())}, sin comillas ni punto final) que diga de qué se trata esta conversación. '
         'Respondé SOLO el título. Mensaje del usuario: ${s['title']} Respuesta: ${reply.length > 600 ? reply.substring(0, 600) : reply}';
     try {
       final r = await runShell(

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pixel_launcher/engine.dart';
+import 'package:pixel_launcher/lang.dart';
 
 void main() {
   test('LineDecoder: líneas partidas entre tramas, incluso en medio de un carácter UTF-8', () {
@@ -35,5 +36,23 @@ void main() {
     final r = sessionArgs(id: 'X', resume: true, mcpJson: '{}', plugin: false);
     expect(r, containsAllInOrder(['--resume', 'X']));
     expect(r, isNot(contains('--plugin-dir')));
+  });
+
+  test('stylePrompt: español queda como siempre; otro idioma lo pide sin tocar las reglas del repo', () {
+    final es = stylePrompt('es');
+    expect(es, contains('en español'));
+    expect(es, isNot(contains('Idioma de respuesta')));
+    final ja = stylePrompt('ja');
+    expect(ja, contains('respondé siempre en japonés'));
+    expect(ja, contains('3 a 6 palabras en japonés'));
+    expect(ja, contains('CLAUDE.md'));
+    expect(stylePrompt('xx'), es); // clave desconocida: español
+  });
+
+  test('sessionArgs: el idioma entra al prompt de sistema; el modo voz no cambia', () {
+    final a = sessionArgs(id: 'X', resume: false, mcpJson: '{}', plugin: false, lang: 'pt');
+    expect(a[a.indexOf('--append-system-prompt') + 1], contains('portugués'));
+    final d = sessionArgs(id: 'X', resume: false, mcpJson: '{}', plugin: false);
+    expect(d[d.indexOf('--append-system-prompt') + 1], stylePrompt('es'));
   });
 }
