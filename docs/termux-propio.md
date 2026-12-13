@@ -27,3 +27,14 @@ Para quien conserva su launcher. El server de shell (Java + ShellClient.kt) ya e
 - Con `HTTPS_PROXY=http://127.0.0.1:<puerto>` numérico, claude manda `CONNECT api.anthropic.com:443`: el cuelgue era DNS (glibc sin `/etc/resolv.conf`). El proceso es Bun, sin sockets abiertos mientras espera.
 - Arreglo: `Server.java` abre un proxy HTTP CONNECT en loopback (solo acepta el uid del shell), resuelve con el resolver de Android, y exporta `HTTPS_PROXY`/`HTTP_PROXY` a todo comando que corre por el server. El puerto sale en `__info__` (`proxy=`).
 - Compilado, SIN probar: el server corre desde el APK instalado, hay que instalarlo y reiniciar el server para medir `claude -p` con API key falsa (esperado: error 401 en vez de colgarse).
+
+## Login de claude sin pantalla de shell (diseño, 2026-12-13)
+Medido: `claude auth login` existe (`--claudeai` por defecto, `--console`, `--sso`, `--email`), no abre TUI y sin red imprime:
+`Opening browser to sign in…` / `If the browser didn't open, visit:` / `https://claude.ai/oauth/authorize?...` / `Paste code here if prompted >` (espera el código por stdin). Además existe `claude auth status` y `claude setup-token` (token largo, requiere suscripción).
+
+Flujo propuesto, todo desde un botón LOGIN y un diálogo del launcher (el server actual alcanza: comandos de una sola vuelta, sin streaming):
+1. `mkfifo $H/login.in; claude auth login < $H/login.in > $H/login.log 2>&1 &` con `HOME` persistente (`/data/local/tmp/pixel-home`) y el proxy del server para el intercambio del token.
+2. El launcher lee `login.log` cada ~500 ms hasta ver la línea `https://claude.ai/oauth/...` y la abre con un Intent en el navegador del teléfono.
+3. Si el navegador vuelve solo con el código (callback), `claude auth status` pasa a logueado: el diálogo se cierra. Si pide código, el diálogo ofrece pegarlo: `echo <código> > $H/login.in`.
+4. Se confirma con `claude auth status`; las credenciales quedan en `$HOME/.claude/`. LOGOUT = `claude auth logout`.
+Por medir: si el redirect del navegador llega a un puerto local o solo da código para pegar, y el tiempo del intercambio con el proxy (necesita el server reiniciado con el APK nuevo).
