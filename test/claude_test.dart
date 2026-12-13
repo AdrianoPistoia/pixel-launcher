@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pixel_launcher/claude.dart';
 import 'package:pixel_launcher/terminal.dart';
+import 'package:pixel_launcher/files.dart';
 
 const cwd = '/root/proyecto';
 
@@ -9,6 +10,7 @@ Ask edit(String p, {bool ok = false}) => decide('Edit', {'file_path': p}, cwd, t
 Ask shell(String c) => decide('mcp__launcher__android_shell', {'cmd': c}, cwd, turnApproved: true);
 
 void main() {
+  markdownExtraTests();
   test('lectura libre, también nuestras tools con prefijo', () {
     expect(decide('Read', {'file_path': '/etc/passwd'}, cwd, turnApproved: false), Ask.allow);
     expect(decide('mcp__launcher__apps', {}, cwd, turnApproved: false), Ask.allow);
@@ -329,5 +331,16 @@ void main() {
       expect(framed([ev('user', 'dale'), skill, ask]), isTrue);
       expect(framed([ev('user', '/grill-me'), ask, ev('user', 'respuestas')]), isFalse);
     });
+  });
+}
+
+void markdownExtraTests() {
+  test('mermaid: se reconoce por la primera palabra', () {
+    expect(isMermaid('graph TD\n A-->B'), isTrue);
+    expect(isMermaid('sequenceDiagram\n A->>B: hola'), isTrue);
+    expect(isMermaid('npm install'), isFalse);
+  });
+  test('mermaidHtml escapa el código', () {
+    expect(mermaidHtml('graph TD\nA-->B'), contains('A--&gt;B'));
   });
 }

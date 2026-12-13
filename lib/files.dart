@@ -95,9 +95,8 @@ void showFileKindSettings(BuildContext context) => showPixelMenu(context, 'Abrir
 ]);
 
 Future<void> _pickKindApp(BuildContext context, String kind) async {
-  final apps = List<Map>.from(
-    await native.invokeMethod<List>('appsForExt', {'ext': _kinds[kind]!.first}) ?? const [],
-  )..sort((a, b) => '${a['label']}'.toLowerCase().compareTo('${b['label']}'.toLowerCase()));
+  final apps = List<Map>.from(await native.invokeMethod<List>('appsForExt', {'ext': _kinds[kind]!.first}) ?? const [])
+    ..sort((a, b) => '${a['label']}'.toLowerCase().compareTo('${b['label']}'.toLowerCase()));
   if (!context.mounted) return;
   showPixelMenu(context, 'Abrir $kind con…', [
     ('Preguntar cada vez${fileOpeners.asks(kind) ? '  ✓' : ''}', () => fileOpeners.setAsk(kind, true)),
@@ -124,8 +123,9 @@ Future<void> openGenerated(BuildContext context, String path, {bool choose = fal
       if (err == null) return;
       bridge.say('No pude abrirlo con ${saved['label']}: $err');
     }
-    final apps = List<Map>.from(await native.invokeMethod<List>('appsForExt', {'ext': local.split('.').last}) ?? const [])
-      ..sort((a, b) => '${a['label']}'.toLowerCase().compareTo('${b['label']}'.toLowerCase()));
+    final apps = List<Map>.from(
+      await native.invokeMethod<List>('appsForExt', {'ext': local.split('.').last}) ?? const [],
+    )..sort((a, b) => '${a['label']}'.toLowerCase().compareTo('${b['label']}'.toLowerCase()));
     if (!context.mounted) return;
     if (apps.isEmpty) return bridge.say('No hay ninguna app que abra .$kind.');
     showPixelMenu(context, 'Abrir $kind con…', [
@@ -498,5 +498,44 @@ class _GitPaneState extends State<GitPane> {
         ),
       ),
     ],
+  );
+}
+
+/// ¿Este bloque de código es un diagrama mermaid? (por la primera palabra, porque mdBlocks no guarda el lenguaje)
+bool isMermaid(String code) => RegExp(
+  r'^\s*(graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(-v2)?|erDiagram|journey|gantt|pie|mindmap|timeline|gitGraph|xychart-beta|quadrantChart|sankey-beta)\b',
+).hasMatch(code);
+
+/// Html que dibuja [code] con mermaid (de jsdelivr) en tema oscuro, ajustado al ancho.
+String mermaidHtml(String code) {
+  final esc = code.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  return '''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0;padding:8px;background:#111;color:#eee}.mermaid{text-align:center}svg{max-width:100%;height:auto}</style></head>
+<body><pre class="mermaid">$esc</pre>
+<script type="module">import m from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+m.initialize({startOnLoad:true,theme:'dark'});</script></body></html>''';
+}
+
+/// Diagrama mermaid en un navegador interno.
+class MermaidView extends StatefulWidget {
+  const MermaidView({super.key, required this.code});
+
+  final String code;
+
+  @override
+  State<MermaidView> createState() => _MermaidViewState();
+}
+
+class _MermaidViewState extends State<MermaidView> {
+  late final controller = WebViewController()
+    ..setJavaScriptMode(JavaScriptMode.unrestricted)
+    ..loadHtmlString(mermaidHtml(widget.code));
+
+  @override
+  Widget build(BuildContext context) => Container(
+    height: MediaQuery.sizeOf(context).height * 0.6,
+    clipBehavior: Clip.hardEdge,
+    decoration: Px.box(),
+    child: WebViewWidget(controller: controller),
   );
 }

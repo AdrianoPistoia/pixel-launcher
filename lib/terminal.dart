@@ -243,16 +243,19 @@ TextSpan mdLine(String line) {
       style: TextStyle(color: Px.accent),
     );
   }
-  final text = line.replaceFirstMapped(RegExp(r'^( *)[-*] +'), (m) => '${m[1]}• ');
+  final quote = line.startsWith('> ');
+  final text = line.replaceFirstMapped(RegExp(r'^( *)[-*] +'), (m) => '${m[1]}• ').replaceFirst(RegExp(r'^> '), '▎ ');
   final spans = <TextSpan>[];
   var at = 0;
-  for (final m in RegExp(r'\*\*(.+?)\*\*|`([^`]+)`').allMatches(text)) {
+  for (final m in RegExp(r'\*\*(.+?)\*\*|`([^`]+)`|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])').allMatches(text)) {
     spans
       ..add(TextSpan(text: text.substring(at, m.start)))
       ..add(
         TextSpan(
-          text: m[1] ?? m[2],
-          style: TextStyle(color: m[1] != null ? Px.accent : Px.dimText),
+          text: m[1] ?? m[2] ?? m[3],
+          style: m[3] != null
+              ? const TextStyle(fontStyle: FontStyle.italic)
+              : TextStyle(color: m[1] != null ? Px.accent : Px.dimText),
         ),
       );
     at = m.end;
@@ -260,7 +263,10 @@ TextSpan mdLine(String line) {
   return TextSpan(
     children: [
       ...spans,
-      TextSpan(text: text.substring(at)),
+      TextSpan(
+        text: text.substring(at),
+        style: quote ? TextStyle(color: Px.dimText) : null,
+      ),
     ],
   );
 }
@@ -1267,6 +1273,16 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                         onTap: () => Clipboard.setData(ClipboardData(text: t)),
                       ),
                     ),
+                    if (isMermaid(t)) ...[
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: PixelTile(
+                          label: 'VER DIAGRAMA',
+                          onTap: () => showPixelDialog(context, 'DIAGRAMA', (_) => MermaidView(code: t)),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 4),
                     // largo: se desliza de costado en vez de partir los comandos
                     SingleChildScrollView(
@@ -1472,7 +1488,9 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     if (events.length != (_seen[id] ?? 0)) {
       _seen[id] = events.length;
       // la lista va al revés: 0 es el final
-      WidgetsBinding.instance.addPostFrameCallback((_) => scroll.hasClients ? scroll.jumpTo(0) : null);
+      // solo si ya estás pegado al final: si subiste a leer, nada te tira para abajo
+      final atEnd = !scroll.hasClients || scroll.position.pixels < 80;
+      if (atEnd) WidgetsBinding.instance.addPostFrameCallback((_) => scroll.hasClients ? scroll.jumpTo(0) : null);
     }
     // landscape sin dividir: los botones de la sesión suben junto a las pestañas (arriba a la derecha)
     final up = !split && MediaQuery.orientationOf(context) == Orientation.landscape;
@@ -1851,7 +1869,11 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                 gap(
                   Padding(
                     padding: const EdgeInsets.only(left: 16),
-                    child: PixelTile(label: 'IDIOMA: ${tts.lang == 'en' ? 'ENGLISH' : 'ESPAÑOL'}', maxLines: null, onTap: tts.toggleLang),
+                    child: PixelTile(
+                      label: 'IDIOMA: ${tts.lang == 'en' ? 'ENGLISH' : 'ESPAÑOL'}',
+                      maxLines: null,
+                      onTap: tts.toggleLang,
+                    ),
                   ),
                 ),
               ],
