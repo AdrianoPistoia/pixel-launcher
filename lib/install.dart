@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import 'apps.dart';
 import 'claude.dart';
+import 'git_install.dart';
 
 /// Carpeta definitiva de Claude sin Termux: la del usuario shell (uid 2000), fuera de los datos de la app,
 /// así limpiar la app no la borra. Ver docs/termux-propio.md (S4).
@@ -95,6 +96,7 @@ class Installer extends ChangeNotifier {
       await runShell('mkdir -p $pixelRoot/bin $pixelRoot/lib $pixelRoot/home $pixelRoot/dl');
       await _libs(extDir);
       await _tools();
+      await installGit(extDir, _set);
       await _claude();
       await check();
       if (version == null) throw 'claude no arranca después de instalar';

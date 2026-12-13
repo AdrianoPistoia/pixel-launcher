@@ -96,3 +96,11 @@ Por medir: si el redirect del navegador llega a un puerto local o solo da códig
 - **Resultado:** `flutter analyze` sin problemas y 59 tests en 11 s; `flutter build apk --debug --split-per-abi --target-platform android-arm64` en 131 s la primera vez y 49 s con caché → APK de 637 MB.
 - Trampas: (1) `android/app/libs/sherpa-onnx-1.12.40.aar` no está en git (`.gitignore`): se baja de los releases de k2-fsa/sherpa-onnx v1.12.40; (2) la `debug.keystore` tiene que ser la de la PC (SHA-256 `4aa3bca5…88aa`) o el APK no instala encima del anterior ("conflicto con un paquete"); (3) el daemon de Gradle mantiene vivo el proceso, así que esperar el APK, no la salida del comando.
 - Sin push desde el teléfono (no hay credenciales): los commits salen con `git format-patch` a `/sdcard/Download/` y los aplica quien tenga el repo.
+
+## S12 — git para Claude sin Termux (2026-12-13)
+
+- git 2.47.3 de los `.deb` de Debian trixie (los de Ubuntu noble son zstd y el paquete `archive` de Dart no los lee), con loader glibc explícito y un script `_w` con symlinks (git, git-remote-https, git-upload-pack…). Sin perl ni git-man: ~35 MB en `pixel/git`.
+- Se necesita `libresolv.so.2` (del libc6). Los demás libs salen de los `.deb` por dependencias `lib*`.
+- TLS: el gnutls de Debian no acepta `GIT_SSL_CAPATH=/system/etc/security/cacerts`; se arma `pixel/git/ca-bundle.crt` concatenando esos certificados y se usa `GIT_SSL_CAINFO`.
+- Medido en el teléfono: clone HTTPS, commit, fetch, pull --rebase andan; push llega a GitHub y pide credenciales (no hay en el teléfono).
+- El instalador (`lib/git_install.dart`) corre tras las herramientas; verifica sha256 de cada `.deb`.
