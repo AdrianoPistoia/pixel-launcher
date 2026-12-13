@@ -1,6 +1,8 @@
 package com.adrip.pixel_launcher.shell
 
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 
@@ -9,6 +11,9 @@ data class ShellResult(val code: Int, val out: String, val err: String)
 
 /** Lo que contesta `__info__`. */
 data class ServerInfo(val uid: Int, val pid: Int, val uptimeS: Long, val versionCode: String, val transport: String)
+
+/** Una trama del modo stream: `O`/`E` = stdout/stderr (data), `X` = el proceso terminó (code). */
+data class Frame(val kind: Char, val data: ByteArray = ByteArray(0), val code: Int = 0)
 
 /** La respuesta no respeta el protocolo (cabecera mala o cuerpo truncado). */
 class ProtocolException(msg: String) : Exception(msg)
@@ -24,6 +29,18 @@ class ShellClient(private val port: Int, private val token: String) {
     fun exec(cmd: String, timeoutMs: Int = 130_000): ShellResult {
         require('\n' !in cmd) { "el comando no puede tener saltos de linea; usar ; o &&" }
         return parseResponse(roundTrip(cmd, timeoutMs))
+    }
+
+    /** Lanza `cmd` en modo stream (ver Server.java): conexión viva con stdin/stdout en vivo. */
+    fun stream(cmd: String): ShellStream {
+        require('\n' !in cmd) { "el comando no puede tener saltos de linea; usar ; o &&" }
+        val s = Socket()
+        s.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+        s.getOutputStream().apply {
+            write("$token\n__stream__ $cmd\n".toByteArray(Charsets.UTF_8))
+            flush()
+        }
+        return ShellStream(s)
     }
 
     /** `__info__`, o null si el server no responde. */
@@ -75,6 +92,35 @@ class ShellClient(private val port: Int, private val token: String) {
     }
 
     companion object {
+        /** Lee una trama (`O<len>\n`+bytes, `E<len>\n`+bytes, `X<code>\n`); null = fin de la conexión sin `X`. */
+        fun readFrame(inp: InputStream): Frame? {
+            val head = StringBuilder()
+            while (true) {
+                val c = inp.read()
+                if (c < 0) return if (head.isEmpty()) null else throw ProtocolException("trama cortada")
+                if (c == '\n'.code) break
+                head.append(c.toChar())
+                if (head.length > 16) throw ProtocolException("cabecera de trama larga")
+            }
+            if (head.isEmpty()) throw ProtocolException("trama vacia")
+            val n = head.substring(1).toIntOrNull() ?: throw ProtocolException("trama invalida: $head")
+            return when (head[0]) {
+                'X' -> Frame('X', code = n)
+                'O', 'E' -> {
+                    if (n < 0) throw ProtocolException("largo negativo")
+                    val b = ByteArray(n)
+                    var got = 0
+                    while (got < n) {
+                        val r = inp.read(b, got, n - got)
+                        if (r < 0) throw ProtocolException("cuerpo de trama truncado")
+                        got += r
+                    }
+                    Frame(head[0], b)
+                }
+                else -> throw ProtocolException("tipo de trama desconocido: ${head[0]}")
+            }
+        }
+
         private val HEADER = Regex("""^code=(-?\d+) out=(\d+) err=(\d+)$""")
 
         /** Parsea `code=N out=L err=M\n` + L bytes de stdout + M bytes de stderr (L y M son BYTES, no caracteres). */
@@ -110,4 +156,14 @@ class ShellClient(private val port: Int, private val token: String) {
             )
         }
     }
+}
+
+/** Conexión de un comando en modo stream: [write] = stdin, [closeStdin], [next] = siguiente trama, [close] mata el proceso. */
+class ShellStream(private val s: Socket) {
+    fun write(b: ByteArray) = s.getOutputStream().apply { write(b); flush() }
+    fun closeStdin() = s.shutdownOutput()
+
+    /** Bloquea hasta la próxima trama; null si el server cortó sin `X`. */
+    fun next(): Frame? = ShellClient.readFrame(s.getInputStream())
+    fun close() = s.close()
 }

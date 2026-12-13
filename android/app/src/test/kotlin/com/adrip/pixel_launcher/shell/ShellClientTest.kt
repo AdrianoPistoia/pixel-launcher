@@ -45,4 +45,36 @@ class ShellClientTest {
         assertNull(ShellClient.parseInfo("uid=2000"))
         assertNull(ShellClient.parseInfo("basura"))
     }
+
+    private fun frames(s: String): List<Frame> {
+        val i = java.io.ByteArrayInputStream(s.toByteArray(Charsets.UTF_8))
+        return generateSequence { ShellClient.readFrame(i) }.toList()
+    }
+
+    @Test fun tramasDeStream() {
+        val f = frames("O5\nhola\nE3\nmalX0\n")
+        assertEquals(listOf('O', 'E', 'X'), f.map { it.kind })
+        assertEquals("hola\n", String(f[0].data))
+        assertEquals("mal", String(f[1].data))
+        assertEquals(0, f[2].code)
+    }
+
+    @Test fun tramaConBytesYSaltosDentro() {
+        // el largo es en bytes: "ñ\nX" son 4
+        val f = frames("O4\nñ\nXX7\n")
+        assertEquals("ñ\nX", String(f[0].data))
+        assertEquals(7, f[1].code)
+    }
+
+    @Test fun streamSinFinEsNull() {
+        assertEquals(0, frames("").size)
+        assertEquals(1, frames("O1\na").size)
+    }
+
+    @Test fun tramasMalasSonError() {
+        assertThrows(ProtocolException::class.java) { frames("O10\nabc") }
+        assertThrows(ProtocolException::class.java) { frames("Z1\na") }
+        assertThrows(ProtocolException::class.java) { frames("Oabc\n") }
+        assertThrows(ProtocolException::class.java) { frames("O5") }
+    }
 }

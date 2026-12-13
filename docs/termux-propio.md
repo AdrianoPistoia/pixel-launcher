@@ -57,3 +57,9 @@ Por medir: si el redirect del navegador llega a un puerto local o solo da códig
 - En el teléfono no hay `ar` ni `xz`: el `.deb` de libc6 (2,4 MB, `deb.debian.org/.../glibc/`) se extrae en Dart con el paquete `archive` (excepción a "paquetes nuevos solo si hace falta": no hay decodificador xz en Flutter ni en el shell). Probado en `test/install_test.dart` con libc6 2.41-12+deb13u5.
 - `lib/install.dart` (`Installer`) orquesta todo: libs → copia al shell por la carpeta externa de la app → claude por curl en segundo plano con progreso (tamaño del archivo) → sha256 → `claude.version`. Botón "INSTALAR CLAUDE (SIN TERMUX)" en los pasos de TERMINAL.
 - SIN probar en el teléfono: hace falta APK nuevo (se compila con varios cambios juntos). Duda abierta: que las libs glibc 2.41 de Debian 13 sirvan igual que las 2.36 de la prueba.
+
+## S6 (2026-12-13): modo stream en el server propio
+- `Server.java`: nuevo comando `__stream__ <cmd>`. La conexión queda abierta: bytes del cliente = stdin; `shutdownOutput` cierra stdin; el server contesta tramas `O<len>\n`+bytes (stdout), `E<len>\n`+bytes (stderr) y `X<code>\n` al final. Sin timeout; si el cliente corta, mata el proceso. Mismo `HTTPS_PROXY` que los comandos de un tiro.
+- `ShellClient.stream(cmd)` devuelve un `ShellStream` (`write`, `closeStdin`, `next`, `close`); `readFrame` es testeable sin Android.
+- Test JVM: 12 tests en `ShellClientTest` (4 nuevos de tramas), todos pasan (`./gradlew :app:testDebugUnitTest`, sin `--offline`: necesita bajar junit).
+- SIN medir en vivo: `Server.java` corre desde el APK instalado, hace falta APK nuevo + reiniciar el server.

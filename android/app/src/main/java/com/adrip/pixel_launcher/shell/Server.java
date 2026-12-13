@@ -30,7 +30,12 @@ import java.util.concurrent.TimeUnit;
  * Seguridad: el token va por entorno (no argv), se compara en tiempo constante, y ademas se verifica que el UID del cliente sea PXUID
  * (columna uid de /proc/net/tcp{,6}, que llena el kernel y no se falsifica). Solo 127.0.0.1.
  * Protocolo (una conexion por comando): linea 1 = token, linea 2 = comando. Respuesta: "code=N out=L err=M\n" + stdout + stderr.
- * Comandos especiales: __info__ (uid, pid, uptime, versionCode) y __quit__.
+ * Comandos especiales: __info__ (uid, pid, uptime, versionCode), __quit__ y `__stream__ <cmd>`.
+ *
+ * Modo stream (sesiones largas, p. ej. claude --input-format stream-json): tras la autenticacion la conexion queda abierta.
+ * Cliente -> server: bytes crudos = stdin del proceso; cerrar solo la escritura (shutdownOutput) cierra su stdin.
+ * Server -> cliente: tramas "O<len>\n"+bytes (stdout), "E<len>\n"+bytes (stderr) y al final "X<code>\n". Sin timeout.
+ * Si el cliente corta la conexion, el proceso se mata.
  */
 public class Server {
     static final long START = System.currentTimeMillis();
@@ -199,11 +204,8 @@ public class Server {
                         + " transport=" + transport + " proxy=" + proxyPort, "");
                 return;
             }
-            ProcessBuilder pb = new ProcessBuilder("sh", "-c", cmd);
-            String px = "http://127.0.0.1:" + proxyPort;
-            pb.environment().put("HTTPS_PROXY", px);
-            pb.environment().put("HTTP_PROXY", px);
-            final Process p = pb.start();
+            if (cmd.startsWith("__stream__ ")) { stream(c, cmd.substring(11)); return; }
+            final Process p = launch(cmd);
             p.getOutputStream().close();
             final ByteArrayOutputStream out = new ByteArrayOutputStream(), err = new ByteArrayOutputStream();
             Thread to = new Thread(() -> pump(p.getInputStream(), out));
@@ -219,6 +221,59 @@ public class Server {
         } catch (Exception e) {
             log("error: " + e);
         }
+    }
+
+    /** `sh -c cmd` con el proxy CONNECT en el entorno. */
+    static Process launch(String cmd) throws IOException {
+        ProcessBuilder pb = new ProcessBuilder("sh", "-c", cmd);
+        String px = "http://127.0.0.1:" + proxyPort;
+        pb.environment().put("HTTPS_PROXY", px);
+        pb.environment().put("HTTP_PROXY", px);
+        return pb.start();
+    }
+
+    /** Escribe una trama del modo stream; synchronized porque stdout y stderr comparten el socket. */
+    static void frame(OutputStream o, char kind, byte[] b, int n) throws IOException {
+        synchronized (o) {
+            o.write((kind + "" + n + "\n").getBytes(StandardCharsets.UTF_8));
+            o.write(b, 0, n);
+            o.flush();
+        }
+    }
+
+    static void stream(final Socket c, String cmd) throws Exception {
+        c.setSoTimeout(0);
+        final Process p = launch(cmd);
+        final OutputStream o = c.getOutputStream();
+        log("stream: " + cmd);
+        Thread in = new Thread(() -> {
+            try {
+                InputStream ci = c.getInputStream();
+                OutputStream pi = p.getOutputStream();
+                byte[] b = new byte[8192]; int n;
+                while ((n = ci.read(b)) > 0) { pi.write(b, 0, n); pi.flush(); }
+                pi.close(); // EOF del cliente: stdin cerrado, el proceso sigue
+            } catch (Exception e) { p.destroyForcibly(); }
+        });
+        in.setDaemon(true);
+        in.start();
+        Thread to = framePump('O', p.getInputStream(), o, p);
+        Thread te = framePump('E', p.getErrorStream(), o, p);
+        int code = p.waitFor();
+        to.join(2000); te.join(2000);
+        synchronized (o) { o.write(("X" + code + "\n").getBytes(StandardCharsets.UTF_8)); o.flush(); }
+        log("stream fin code=" + code);
+    }
+
+    static Thread framePump(final char kind, final InputStream in, final OutputStream o, final Process p) {
+        Thread t = new Thread(() -> {
+            try {
+                byte[] b = new byte[8192]; int n;
+                while ((n = in.read(b)) > 0) frame(o, kind, b, n);
+            } catch (Exception e) { p.destroyForcibly(); } // el cliente se fue
+        });
+        t.start();
+        return t;
     }
 
     static void pump(InputStream in, ByteArrayOutputStream out) {
