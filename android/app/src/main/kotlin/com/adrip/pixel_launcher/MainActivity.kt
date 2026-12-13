@@ -37,8 +37,15 @@ class MainActivity : FlutterActivity() {
     private var ttsRate = 1f
     private var ttsQueued: String? = null // lo pedido mientras el motor arrancaba
 
-    private fun ttsSpeak(text: String, speed: Float = 1f) {
+    private var ttsLang = "es"
+    private fun applyTtsLang() {
+        val l = if (ttsLang == "en") Locale.US else Locale("es", "AR")
+        if (tts?.isLanguageAvailable(l)?.let { it < TextToSpeech.LANG_AVAILABLE } != false) tts?.language = Locale(ttsLang) else tts?.language = l
+    }
+
+    private fun ttsSpeak(text: String, speed: Float = 1f, lang: String = "es") {
         ttsRate = speed
+        if (lang != ttsLang) { ttsLang = lang; if (ttsReady) applyTtsLang() }
         tts?.setSpeechRate(speed)
         val t = tts
         if (t == null) {
@@ -46,16 +53,14 @@ class MainActivity : FlutterActivity() {
             tts = TextToSpeech(applicationContext) { status ->
                 ttsReady = status == TextToSpeech.SUCCESS
                 if (ttsReady) {
-                    val l = Locale("es", "AR")
-                    if (tts?.isLanguageAvailable(l)?.let { it < TextToSpeech.LANG_AVAILABLE } != false) tts?.language = Locale("es")
-                    else tts?.language = l
+                    applyTtsLang()
                     tts?.setSpeechRate(ttsRate)
                     ttsQueued?.let { tts?.speak(it, TextToSpeech.QUEUE_FLUSH, null, "pixel") }
                 }
                 ttsQueued = null
             }
         } else if (ttsReady) {
-            t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pixel")
+            t.speak(text, TextToSpeech.QUEUE_ADD, null, "pixel")
         } else {
             ttsQueued = text
         }
@@ -107,13 +112,13 @@ class MainActivity : FlutterActivity() {
         )
         MethodChannel(engine.dartExecutor.binaryMessenger, "pixel_launcher").setMethodCallHandler { call, result ->
             when (call.method) {
-                "ttsSpeak" -> { ttsSpeak(call.argument<String>("text") ?: "", (call.argument<Double>("speed") ?: 1.0).toFloat()); result.success(null) }
+                "ttsSpeak" -> { ttsSpeak(call.argument<String>("text") ?: "", (call.argument<Double>("speed") ?: 1.0).toFloat(), call.argument<String>("lang") ?: "es"); result.success(null) }
                 "ttsStop" -> { tts?.stop(); ttsQueued = null; SherpaTts.stop(); result.success(null) }
                 "ttsModels" -> result.success(SherpaTts.models(this))
                 // Habla con un modelo neuronal; responde al terminar con las métricas (o {error}).
                 "ttsSherpa" -> {
                     val text = call.argument<String>("text") ?: ""
-                    SherpaTts.speak(this, call.argument<String>("model") ?: "", text, (call.argument<Double>("speed") ?: 1.0).toFloat()) { m ->
+                    SherpaTts.speak(this, call.argument<String>("model") ?: "", text, (call.argument<Double>("speed") ?: 1.0).toFloat(), call.argument<String>("lang") ?: "es") { m ->
                         runOnUiThread { result.success(m) }
                     }
                 }

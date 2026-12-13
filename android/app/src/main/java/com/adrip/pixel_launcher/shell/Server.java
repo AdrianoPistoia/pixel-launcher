@@ -44,6 +44,7 @@ public class Server {
     static long timeoutMs = 120_000;
     static String transport;
     static int tcpPort;
+    static int proxyPort;
     static FileOutputStream log;
     static final Semaphore slots = new Semaphore(MAX_CONN);
 
@@ -68,8 +69,74 @@ public class Server {
                 log("saliendo tras " + (System.currentTimeMillis() - START) / 1000 + " s")));
         ServerSocket ss = new ServerSocket(Integer.parseInt(a[0]), 8, InetAddress.getByName("127.0.0.1"));
         tcpPort = ss.getLocalPort();
+        startProxy();
         log("listo tcp:" + tcpPort + " uid=" + android.os.Process.myUid() + " pid=" + android.os.Process.myPid() + " ver=" + version);
         while (true) spawn(ss.accept());
+    }
+
+    /**
+     * Proxy HTTP CONNECT en loopback para los procesos del shell. Los binarios glibc (claude) no pueden resolver
+     * nombres sin /etc/resolv.conf: medido, se cuelgan. Aca resuelve el resolver de Android. Solo acepta al uid del shell.
+     */
+    static void startProxy() throws IOException {
+        final ServerSocket ps = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
+        proxyPort = ps.getLocalPort();
+        Thread t = new Thread(() -> {
+            while (true) {
+                try {
+                    final Socket c = ps.accept();
+                    new Thread(() -> proxy(c)).start();
+                } catch (IOException e) { return; }
+            }
+        });
+        t.setDaemon(true);
+        t.start();
+    }
+
+    static void proxy(Socket c) {
+        Socket r = null;
+        try {
+            if (tcpPeerUid(c.getPort(), proxyPort) != android.os.Process.myUid()) { c.close(); return; }
+            c.setSoTimeout(15000);
+            InputStream in = c.getInputStream();
+            String first = readLine(in);
+            String h;
+            while ((h = readLine(in)) != null && !h.trim().isEmpty()) { /* cabeceras: se ignoran */ }
+            if (first == null) { c.close(); return; }
+            String[] p = first.trim().split(" ");
+            if (p.length < 2 || !p[0].equals("CONNECT")) {
+                c.getOutputStream().write("HTTP/1.1 405 Method Not Allowed\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+                c.close(); return;
+            }
+            int i = p[1].lastIndexOf(':');
+            r = new Socket();
+            r.connect(new java.net.InetSocketAddress(InetAddress.getByName(p[1].substring(0, i)), Integer.parseInt(p[1].substring(i + 1))), 10000);
+            c.getOutputStream().write("HTTP/1.1 200 Connection Established\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+            c.setSoTimeout(0);
+            final Socket rr = r, cc = c;
+            Thread up = new Thread(() -> tunnel(cc, rr));
+            up.setDaemon(true);
+            up.start();
+            tunnel(rr, c);
+        } catch (Exception e) {
+            try { c.getOutputStream().write("HTTP/1.1 502 Bad Gateway\r\n\r\n".getBytes(StandardCharsets.UTF_8)); } catch (Exception ignored) {}
+        } finally {
+            try { c.close(); } catch (Exception ignored) {}
+            try { if (r != null) r.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    static void tunnel(Socket from, Socket to) {
+        try {
+            InputStream i = from.getInputStream();
+            OutputStream o = to.getOutputStream();
+            byte[] b = new byte[16384];
+            int n;
+            while ((n = i.read(b)) != -1) { o.write(b, 0, n); o.flush(); }
+        } catch (Exception ignored) {
+        } finally {
+            try { to.shutdownOutput(); } catch (Exception ignored) {}
+        }
     }
 
     static void spawn(final Socket c) {
@@ -78,14 +145,16 @@ public class Server {
     }
 
     /** uid del dueño del socket cliente (puerto origen clientPort hacia nuestro puerto), leido del kernel. */
-    static int tcpPeerUid(int clientPort) {
+    static int tcpPeerUid(int clientPort) { return tcpPeerUid(clientPort, tcpPort); }
+
+    static int tcpPeerUid(int clientPort, int serverPort) {
         String lport = String.format("%04X", clientPort);
         for (String f : new String[]{"/proc/net/tcp6", "/proc/net/tcp"}) {
             try {
                 List<String> rows = java.nio.file.Files.readAllLines(java.nio.file.Paths.get(f));
                 for (int k = 1; k < rows.size(); k++) {
                     String[] c = rows.get(k).trim().split("\\s+");
-                    if (c.length > 7 && c[1].endsWith(":" + lport) && c[2].endsWith(":" + String.format("%04X", tcpPort)))
+                    if (c.length > 7 && c[1].endsWith(":" + lport) && c[2].endsWith(":" + String.format("%04X", serverPort)))
                         return Integer.parseInt(c[7]);
                 }
             } catch (Exception ignored) {}
@@ -127,10 +196,14 @@ public class Server {
             if (cmd.equals("__info__")) {
                 reply(o, 0, "uid=" + android.os.Process.myUid() + " pid=" + android.os.Process.myPid()
                         + " uptime_s=" + (System.currentTimeMillis() - START) / 1000 + " versionCode=" + version
-                        + " transport=" + transport, "");
+                        + " transport=" + transport + " proxy=" + proxyPort, "");
                 return;
             }
-            final Process p = new ProcessBuilder("sh", "-c", cmd).start();
+            ProcessBuilder pb = new ProcessBuilder("sh", "-c", cmd);
+            String px = "http://127.0.0.1:" + proxyPort;
+            pb.environment().put("HTTPS_PROXY", px);
+            pb.environment().put("HTTP_PROXY", px);
+            final Process p = pb.start();
             p.getOutputStream().close();
             final ByteArrayOutputStream out = new ByteArrayOutputStream(), err = new ByteArrayOutputStream();
             Thread to = new Thread(() -> pump(p.getInputStream(), out));

@@ -22,3 +22,8 @@ Para quien conserva su launcher. El server de shell (Java + ShellClient.kt) ya e
 - El shell propio sí tiene red: `ping api.anthropic.com` resuelve (160.79.104.10) y responde; existen `curl`, `nc`, `toybox` en /system/bin.
 - `claude -p "hola"` con `ANTHROPIC_API_KEY` falso se cuelga sin imprimir nada (timeout 15-40 s, stdin cerrado). Pasa también con `ANTHROPIC_BASE_URL=http://127.0.0.1:1` y con `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, así que no está confirmado que sea DNS (glibc no tiene `/etc/resolv.conf`; bionic lo resuelve por netd).
 - Hipótesis a probar: (a) resolución glibc sin resolv.conf, (b) claude espera algo del entorno (TTY, /tmp, TMPDIR, SSL certs). Pruebas: `TMPDIR` propio, `SSL_CERT_FILE` con los CA de Android, `strace` si existe, y un proxy HTTP CONNECT en el server (resuelve con el resolver de Android; claude respeta `HTTPS_PROXY`).
+
+### S2b: causa confirmada y arreglo escrito (2026-12-13)
+- Con `HTTPS_PROXY=http://127.0.0.1:<puerto>` numérico, claude manda `CONNECT api.anthropic.com:443`: el cuelgue era DNS (glibc sin `/etc/resolv.conf`). El proceso es Bun, sin sockets abiertos mientras espera.
+- Arreglo: `Server.java` abre un proxy HTTP CONNECT en loopback (solo acepta el uid del shell), resuelve con el resolver de Android, y exporta `HTTPS_PROXY`/`HTTP_PROXY` a todo comando que corre por el server. El puerto sale en `__info__` (`proxy=`).
+- Compilado, SIN probar: el server corre desde el APK instalado, hay que instalarlo y reiniciar el server para medir `claude -p` con API key falsa (esperado: error 401 en vez de colgarse).

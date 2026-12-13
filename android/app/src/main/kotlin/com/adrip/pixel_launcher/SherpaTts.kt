@@ -7,6 +7,7 @@ import android.media.AudioTrack
 import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import java.io.File
@@ -23,21 +24,27 @@ private class Chunks(private val f: (FloatArray) -> Int) : (FloatArray) -> Int {
 object SherpaTts {
     private var tts: OfflineTts? = null
     private var loaded: String? = null
-    @Volatile private var gen = 0 // cada speak/stop lo incrementa: el trabajo viejo ve que ya no es el actual
+    private const val WORKERS = 2
+    @Volatile private var gen = 0 // stop() lo incrementa: el trabajo de una época anterior se descarta
 
     private fun root(ctx: Context) = File(ctx.getExternalFilesDir(null), "tts")
 
     fun models(ctx: Context): List<String> =
-        root(ctx).listFiles { f -> f.isDirectory && !File(f, "voices.bin").exists() && !File(f, "vector_estimator.onnx").exists() && !File(f, "vector_estimator.int8.onnx").exists() }
-            ?.map { it.name }?.sorted() ?: emptyList() // solo Piper: Kokoro y Supertonic se sacaron
+        root(ctx).listFiles { f -> f.isDirectory && !File(f, "vector_estimator.onnx").exists() && !File(f, "vector_estimator.int8.onnx").exists() }
+            ?.map { it.name }?.sorted() ?: emptyList() // Piper y Kokoro (voices.bin); Supertonic no
 
     private fun cfg(dir: File): OfflineTtsConfig {
         fun f(n: String) = File(dir, n).absolutePath
         val m = OfflineTtsModelConfig()
-        m.numThreads = 4
-        m.vits = OfflineTtsVitsModelConfig().also {
-            it.model = dir.listFiles { x -> x.name.endsWith(".onnx") }!!.first().absolutePath
-            it.tokens = f("tokens.txt"); it.dataDir = f("espeak-ng-data")
+        m.numThreads = 3 // 3 hilos × 2 bloques en paralelo = 6 de los 8 núcleos (SM8650), sin ahogar al reproductor
+        val onnx = dir.listFiles { x -> x.name.endsWith(".onnx") }!!.first().absolutePath
+        if (File(dir, "voices.bin").exists()) {
+            m.kokoro = OfflineTtsKokoroModelConfig().also {
+                it.model = onnx; it.voices = f("voices.bin"); it.tokens = f("tokens.txt"); it.dataDir = f("espeak-ng-data")
+                it.dictDir = f("dict"); it.lexicon = f("lexicon-us-en.txt") + "," + f("lexicon-gb-en.txt")
+            }
+        } else m.vits = OfflineTtsVitsModelConfig().also {
+            it.model = onnx; it.tokens = f("tokens.txt"); it.dataDir = f("espeak-ng-data")
         }
         return OfflineTtsConfig().also { it.model = m }
     }
@@ -52,56 +59,119 @@ object SherpaTts {
         return tts!!
     }
 
-    /** Habla [text] con el modelo [name]. [done] recibe métricas: ms hasta el primer audio, ms totales y segundos de audio. */
-    fun speak(ctx: Context, name: String, text: String, speed: Float, done: (Map<String, Any>) -> Unit) {
-        val my = ++gen
-        Thread {
+    private class Job(val ctx: Context, val name: String, val text: String, val speed: Float, val lang: String, val epoch: Int, val done: (Map<String, Any>) -> Unit)
+    private class Play(val job: Job, val futures: List<java.util.concurrent.Future<FloatArray>>, val rate: Int, val t1: Long, val loadMs: Long)
+
+    private val workers = java.util.concurrent.Executors.newFixedThreadPool(WORKERS)
+    private val jobs = java.util.concurrent.LinkedBlockingQueue<Job>()
+    private val plays = java.util.concurrent.LinkedBlockingQueue<Play>()
+    private var started = false
+
+    private fun stopped(j: Job) = j.done(mapOf("error" to "stopped"))
+
+    /**
+     * Encola [text]. Dos etapas en hilos propios: el generador prepara el audio del trabajo siguiente
+     * mientras el reproductor todavía habla el anterior (así entre sesiones no hay silencio de espera).
+     * [done] recibe métricas al terminar de sonar (o {error}).
+     */
+    @Synchronized
+    fun speak(ctx: Context, name: String, text: String, speed: Float, lang: String, done: (Map<String, Any>) -> Unit) {
+        if (!started) {
+            started = true
+            Thread { generator() }.apply { isDaemon = true }.start()
+            Thread { player() }.apply { isDaemon = true }.start()
+        }
+        log(ctx, "encolado $name '${text.take(40)}' speed=$speed")
+        jobs.put(Job(ctx, name, text, speed, lang, gen, done))
+    }
+
+    private fun generator() {
+        while (true) {
+            val job = jobs.take()
+            if (job.epoch != gen) { stopped(job); continue }
+            try {
+                val t0 = System.currentTimeMillis()
+                val e = load(job.ctx, job.name)
+                val loadMs = System.currentTimeMillis() - t0
+                val c = GenerationConfig()
+                c.speed = job.speed
+                c.sid = if (File(File(root(job.ctx), job.name), "voices.bin").exists()) 3 else 0 // Kokoro: 3 = af_heart
+                c.extra = mapOf("lang" to if (job.lang == "en") "en-us" else "es")
+                val blocks = split(job.text)
+                log(job.ctx, "generando ${blocks.size} bloques: ${blocks.map { it.length }} (carga ${loadMs}ms)")
+                val futures = blocks.map { b ->
+                    workers.submit<FloatArray> { if (gen != job.epoch) FloatArray(0) else e.generateWithConfig(b, c).samples }
+                }
+                plays.put(Play(job, futures, e.sampleRate(), System.currentTimeMillis(), loadMs))
+            } catch (t: Throwable) {
+                log(job.ctx, "ERROR $t")
+                try { File(root(job.ctx), "last-error.txt").writeText(android.util.Log.getStackTraceString(t)) } catch (_: Throwable) {}
+                job.done(mapOf("error" to (t.javaClass.simpleName + ": " + (t.message ?: ""))))
+            }
+        }
+    }
+
+    private fun player() {
+        while (true) {
+            val p = plays.take()
+            val job = p.job
+            if (job.epoch != gen) { p.futures.forEach { it.cancel(true) }; stopped(job); continue }
             var track: AudioTrack? = null
             try {
-                log(ctx, "speak $name '${text.take(40)}' speed=$speed")
-                val t0 = System.currentTimeMillis()
-                val e = load(ctx, name)
-                val loadMs = System.currentTimeMillis() - t0
-                val rate = e.sampleRate()
-                log(ctx, "cargado en ${loadMs}ms rate=$rate")
-                val c = GenerationConfig()
-                c.speed = speed
-                c.sid = 0
-                c.extra = mapOf("lang" to "es")
                 track = AudioTrack.Builder()
                     .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                    .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                    .setBufferSizeInBytes(AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT) * 4)
+                    .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(p.rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setBufferSizeInBytes(AudioTrack.getMinBufferSize(p.rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT) * 4)
                     .setTransferMode(AudioTrack.MODE_STREAM).build()
                 track.play()
-                val t1 = System.currentTimeMillis()
                 var first = -1L
                 var samples = 0
-                // Clase con nombre, no lambda: el JNI busca invoke([F)Ljava/lang/Integer; y D8 no lo genera en las lambdas
-                e.generateWithConfigAndCallback(text, c, Chunks { chunk ->
-                    if (gen != my) return@Chunks 0
-                    if (first < 0) { first = System.currentTimeMillis() - t1; log(ctx, "primer audio ${first}ms n=${chunk.size}") }
+                for (f in p.futures) {
+                    if (gen != job.epoch) break
+                    val chunk = f.get()
+                    if (chunk.isEmpty()) continue
+                    if (first < 0) { first = System.currentTimeMillis() - p.t1; log(job.ctx, "primer audio ${first}ms n=${chunk.size}") }
                     samples += chunk.size
                     track.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
-                    1
-                })
-                val genMs = System.currentTimeMillis() - t1
-                log(ctx, "generado ${genMs}ms samples=$samples gen=$gen my=$my")
+                }
+                val genMs = System.currentTimeMillis() - p.t1
+                log(job.ctx, "generado ${genMs}ms samples=$samples")
                 // dejar que termine de sonar lo ya escrito
-                while (gen == my && track.playbackHeadPosition < samples) Thread.sleep(50)
-                log(ctx, "fin")
-                done(mapOf("model" to name, "loadMs" to loadMs, "firstMs" to first, "genMs" to genMs, "audioSec" to samples.toDouble() / rate))
+                while (gen == job.epoch && track.playbackHeadPosition < samples) Thread.sleep(50)
+                log(job.ctx, "fin")
+                if (gen != job.epoch) stopped(job)
+                else job.done(mapOf("model" to job.name, "loadMs" to p.loadMs, "firstMs" to first, "genMs" to genMs, "audioSec" to samples.toDouble() / p.rate))
             } catch (t: Throwable) {
-                log(ctx, "ERROR $t")
-                try { File(root(ctx), "last-error.txt").writeText(android.util.Log.getStackTraceString(t)) } catch (_: Throwable) {}
-                done(mapOf("error" to (t.javaClass.simpleName + ": " + (t.message ?: ""))))
+                log(job.ctx, "ERROR $t")
+                job.done(mapOf("error" to (t.javaClass.simpleName + ": " + (t.message ?: ""))))
             } finally {
                 try { track?.stop(); track?.release() } catch (_: Throwable) {}
             }
-        }.start()
+        }
     }
 
-    fun stop() { gen++ }
+    /** Corta lo que suena y descarta lo encolado (cada uno recibe {error: stopped}). */
+    fun stop() {
+        gen++
+        val j = ArrayList<Job>(); jobs.drainTo(j); j.forEach { stopped(it) }
+        val p = ArrayList<Play>(); plays.drainTo(p); p.forEach { it.futures.forEach { f -> f.cancel(true) }; stopped(it.job) }
+    }
+
+    /** Corta en bloques de oraciones: el primero corto (arranca rápido), los demás de hasta ~220 caracteres. */
+    private fun split(text: String): List<String> {
+        val units = Regex("[^.!?;:]+[.!?;:]*").findAll(text).map { it.value.trim() }.filter { it.isNotEmpty() }
+            .flatMap { u -> if (u.length <= 220) sequenceOf(u) else u.split(Regex("(?<=,)\\s+")).asSequence() }.toList()
+        val out = ArrayList<String>()
+        var cur = StringBuilder()
+        for (u in units) {
+            val max = if (out.isEmpty()) 90 else 220
+            if (cur.isNotEmpty() && cur.length + u.length + 1 > max) { out.add(cur.toString()); cur = StringBuilder() }
+            if (cur.isNotEmpty()) cur.append(' ')
+            cur.append(u)
+        }
+        if (cur.isNotEmpty()) out.add(cur.toString())
+        return out.ifEmpty { listOf(text) }
+    }
 
     /** Registro de pasos en <tts>/log.txt (logcat no se puede leer desde el shell). */
     private fun log(ctx: Context, m: String) {
