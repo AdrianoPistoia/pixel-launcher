@@ -140,9 +140,10 @@ String? usageReset(Map info, DateTime now) {
 /// pestaña, porque PageView destruye las páginas que no se ven.
 class QueuedMsg {
   QueuedMsg(this.cwd, this.text, this.files, this.voice);
-  final String cwd, text;
+  final String cwd;
+  String text; // editable mientras está en la cola
   final List<Attachment> files;
-  final bool voice;
+  bool voice; // idem: leer la respuesta en voz alta
 }
 
 class Bridge extends ChangeNotifier {
@@ -296,7 +297,13 @@ class Bridge extends ChangeNotifier {
         }
         if (ev['type'] == 'result') {
           busy.remove(id);
-          if (voiceIds.contains(id) && ev['is_error'] != true) tts.speak(lastReply(events[id]!));
+          if (voiceIds.contains(id) && ev['is_error'] != true) {
+            tts.speak(
+              lastReply(events[id]!),
+              session: sessions.where((s) => s['id'] == id).firstOrNull?['title'] as String? ?? 'sin título',
+              announce: voiceIds.length > 1,
+            );
+          }
           // un turno cortado a mano (DETENER) no dispara el siguiente de la cola
           if (autoSendQueue && ev['is_error'] != true) Future.microtask(() => sendNext(id));
         }
