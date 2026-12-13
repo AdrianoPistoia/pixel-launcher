@@ -66,7 +66,7 @@ class FileOpeners extends ChangeNotifier {
   Map<String, Map<String, String>> _map = {};
   Set<String> _ask = {}; // tipos donde se pregunta con qué abrir cada vez
 
-  /// App con la que abrir [kind] sin preguntar; null si hay que preguntar (o si era Termux para un APK).
+  /// App con la que abrir [kind] sin preguntar; null si hay que preguntar.
   Map<String, String>? of(String kind) {
     final a = _map[kind];
     if (_ask.contains(kind) || (kind == 'apk' && '${a?['pkg']}'.startsWith('com.termux'))) return null;

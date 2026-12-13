@@ -17,7 +17,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Server propio uid 2000 (reemplazo de Shizuku). Corre con app_process, no con la JVM de la app: Java puro, sin stdlib de Kotlin.
+ * Server propio uid 2000. Corre con app_process, no con la JVM de la app: Java puro, sin stdlib de Kotlin.
  *
  * Lanzamiento (el launcher lo hace por ADB una vez):
  *   (PXTOKEN=... PXUID=... PXVER=... PXLOG=/data/local/tmp/pxshell.log CLASSPATH=<apk> setsid nohup \

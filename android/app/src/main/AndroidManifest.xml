@@ -1,12 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Para la utilidad Web. -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- Pestaña TERMINAL: arrancar el puente y la instalación en Termux. -->
-    <uses-permission android:name="com.termux.permission.RUN_COMMAND"/>
     <!-- KeepAlive: que Android no mate al launcher (y su MCP) con Claude trabajando. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
-    <!-- Shell propio (reemplazo de Shizuku): ADB por Wi-Fi para lanzar el server, relanzado sin código tras reiniciar. -->
+    <!-- Shell propio ADB por Wi-Fi para lanzar el server, relanzado sin código tras reiniciar. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
@@ -60,7 +58,7 @@
         </service>
         <service android:name=".KeepAlive" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Servidor MCP local para Claude Code en Termux mientras corre un turno"/>
+                android:value="Servidor MCP local para Claude Code mientras corre un turno"/>
         </service>
         <!-- Shell propio: emparejado ADB (notificación con RemoteInput) y relanzado del server. -->
         <service android:name=".shell.PairService" android:exported="false" android:foregroundServiceType="specialUse">
@@ -92,7 +90,6 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
-        <package android:name="com.termux"/>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE"/>
         </intent>

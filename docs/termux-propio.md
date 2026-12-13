@@ -1,4 +1,5 @@
 # Alfa 2: dejar Termux y proot (rama `pc/alfa2`)
+> **Histórico.** `termux/bridge.js` y los spikes se borraron del repo; el engine de Dart (`lib/engine.dart`) lo reemplaza.
 Opciones y costo/beneficio: `docs/termux-opciones.html`. Se descarta la opción B (proot propio). Plan: C (claude sin Debian) + D (shell propio como entorno).
 
 ## S1/C medido (2026-12-12): claude corre SIN proot, por el shell propio

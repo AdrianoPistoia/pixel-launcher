@@ -1,42 +1,39 @@
 # Pestaña TERMINAL: Claude Code en el teléfono
 
 Claude Code oficial (login Pro/Max) corriendo en el teléfono, manejado desde una pestaña pixel con mando.
-Decisiones del planeamiento: motor en Termux → proot Debian; UI propia sobre `stream-json`; el launcher es
-servidor MCP (permisos, Shizuku, apps, pestañas). La búsqueda tipo terminal que había antes es una vista
-más de esta pestaña.
+Decisiones: claude (ELF glibc) corre por el server propio (uid 2000) sin Termux ni proot; UI propia sobre
+`stream-json`; el launcher es servidor MCP (permisos, shell, apps, pestañas). La búsqueda tipo terminal que
+había antes es una vista más de esta pestaña. (Historia de cómo se llegó acá: `docs/termux-propio.md` y
+`docs/shell-propio.md`; el puente de Termux y los spikes se sacaron del repo, siguen en el historial de git.)
 
 ```
-Launcher (Flutter)                                   Termux → proot-distro debian
- pestaña TERMINAL ── TCP 127.0.0.1:8765 (NDJSON) ──► bridge.js ──spawn──► claude -p (stream-json)
- servidor MCP     ◄── HTTP 127.0.0.1:8766/mcp ─────────────────────────── (--mcp-config, permisos)
- MainActivity.kt: Shizuku (shell uid) + RUN_COMMAND de Termux
+Launcher (Flutter)                                      server propio (uid 2000, app_process)
+ pestaña TERMINAL ── Engine (lib/engine.dart) ── modo stream ──► claude -p (stream-json)
+ servidor MCP     ◄── HTTP 127.0.0.1:8766/mcp ─────────────────── (--mcp-config, permisos)
+ MainActivity.kt: ShellClient (canal `shell`) → server propio
 ```
 
-Los dos puertos solo escuchan en loopback, pero cualquier app del teléfono llega a loopback: **todo pedido
-lleva el token** que genera el launcher (prefs `claude_token`) y le pasa a Termux al arrancar el puente.
+El puerto del MCP solo escucha en loopback, pero cualquier app del teléfono llega a loopback: **todo pedido
+lleva el token** que genera el launcher (prefs `claude_token`).
 
 ## Puesta en marcha (una vez)
 
-1. Instalar Termux (F-Droid o GitHub, **no** Play Store) y Shizuku. Arrancar Shizuku (depuración inalámbrica).
-2. En Termux: `echo allow-external-apps=true >> ~/.termux/termux.properties` (sin esto ninguna app le puede
-   mandar comandos).
-3. En la pestaña TERMINAL → INSTALAR: el launcher pide el permiso "Ejecutar comandos en Termux" y manda
-   `setup.sh` (va como asset del launcher) a una sesión visible de Termux. Instala proot-distro, Debian,
-   node, git y Claude Code; con `--toolchain`, además JDK 21, Android SDK, Flutter 3.35.5 (la de la PC) y el
-   `aapt2` linux-arm64 de Google Maven (`android.aapt2FromMavenOverride` en `~/.gradle/gradle.properties`,
-   que además baja el heap de Gradle a 3 GB).
-   **En arm64 solo sale `flutter build apk --debug`**: Flutter no publica `gen_snapshot` linux-arm64.
-4. PERMISO SHIZUKU: además apaga el límite de procesos de Android 12+ (phantom process killer).
-5. LOGIN: abre una sesión de Termux con `claude` dentro de Debian para hacer `/login` una vez.
-6. Para que los builds del teléfono se instalen encima de los de la PC: misma keystore. Desde la PC,
-   `adb push %USERPROFILE%\.android\debug.keystore /sdcard/Download/` y `setup.sh` la copia a `~/.android/`.
+Todo desde la pestaña TERMINAL → pasos:
 
-## Puente (`termux/bridge.js`, corre dentro de Debian)
+1. SYS > SHELL PROPIO: emparejar y ARRANCAR el server (depuración inalámbrica).
+2. INSTALAR CLAUDE: baja claude y las libs glibc a `/data/local/tmp/pixel`, con sha256.
+3. LOGIN: OAuth Pro/Max, pegando el código que muestra el navegador.
+4. PROCESOS FANTASMA: apaga el límite de procesos de Android 12+ (phantom process killer).
+5. GITHUB: CONECTAR: token pegado, guardado para git.
+6. Para compilar el launcher en el teléfono: proot + Ubuntu en `/data/local/tmp/pixel/build` (ver
+   `docs/termux-propio.md`, S11). En arm64 solo sale `flutter build apk --debug`.
 
-`node bridge.js` escucha en `127.0.0.1:8765`. Lee el token de `~/.pixel/token`. Protocolo: una línea JSON por
-mensaje, en los dos sentidos.
+## Protocolo del engine (`lib/engine.dart`)
 
-Cliente → puente:
+El `Engine` (Dart, dentro del launcher) recibe y emite mensajes `{op: …}` (el mismo formato que usó el viejo puente): uno por
+llamada, en los dos sentidos.
+
+Cliente → engine:
 
 | Mensaje | Qué hace |
 |---|---|
@@ -47,7 +44,7 @@ Cliente → puente:
 | `{"op":"stop","id":"<uuid>"}` | Interrumpe el turno (`control_request` `interrupt`). |
 | `{"op":"close","id":"<uuid>"}` | Termina el proceso (la sesión queda en disco para retomarla). |
 
-Puente → cliente:
+Engine → cliente:
 
 | Mensaje | Cuándo |
 |---|---|
@@ -63,7 +60,7 @@ El MCP (permisos) sí vive en el launcher: si Android lo mata, las tools de un t
 (`ECONNREFUSED`). Por eso, con un turno en curso el launcher levanta un servicio en primer plano
 (`KeepAlive`, aviso "Claude está trabajando"). Y cuando un cliente se autentica, el puente cierra los `claude`
 (los que están en un turno, al terminarlo): quedaron sin el MCP (`mcp__launcher__approve not found`), y
-el próximo `send` los retoma con `--resume`. `bridge.js` va como asset del launcher; para cargar uno nuevo: pasos → REINICIAR PUENTE.
+el próximo `send` los retoma con `--resume`. Para reiniciar el engine: pasos → RECONECTAR.
 
 Claude se lanza con:
 
@@ -83,8 +80,8 @@ Exige `Authorization: Bearer <token>` (si no, `401`). Métodos desconocidos con 
 | Tool | Qué hace | Confirmación |
 |---|---|---|
 | `approve` | La de `--permission-prompt-tool`: recibe `{tool_name, input, tool_use_id}` y devuelve `{"behavior":"allow","updatedInput":…}` o `{"behavior":"deny","message":…}` | según la política |
-| `android_shell` | Comando como usuario shell vía Shizuku: `settings`, `pm`, `cmd`, `dumpsys`, `am`… Devuelve código, stdout y stderr | lecturas libres, el resto cada vez |
-| `install_apk` | `setsid nohup pm install -r -d <path>` vía Shizuku (desacoplado: Shizuku mata los procesos de la app cuando ella muere). Responde antes de instalar. Log en `/data/local/tmp/pixel-install.log`. El APK tiene que estar en `/sdcard` | cada vez |
+| `android_shell` | Comando como usuario shell por el server propio: `settings`, `pm`, `cmd`, `dumpsys`, `am`… Devuelve código, stdout y stderr | lecturas libres, el resto cada vez |
+| `install_apk` | `setsid nohup pm install -r -d <path>` por el server propio (desacoplado: así sigue aunque muera la app). Responde antes de instalar. Log en `/data/local/tmp/pixel-install.log`. El APK tiene que estar en `/sdcard` | cada vez |
 | `apps` | Apps instaladas con aperturas | libre |
 | `launch_app` | Abre una app con `store.launch` | libre |
 | `session_new` | Crea una sesión nueva (`message` obligatorio; `project` opcional, lo crea si no existe; `cwd` opcional, por defecto el de la sesión que llama) y le manda el primer mensaje. No cambia la pestaña de quien llama | cada vez |
@@ -117,7 +114,7 @@ proceso y la historia viven en el puente; la pestaña solo recuerda cuál mirar.
 
 ## Ciclo completo: compilar el launcher en el teléfono
 
-El repo está en GitHub (privado): `AdrianoPistoia/pixel-launcher`, rama `main`. Una vez, en Termux:
+El repo está en GitHub (privado): `AdrianoPistoia/pixel-launcher`, rama `main`. Una vez, con GITHUB: CONECTAR (o `gh auth login` en el proot de build):
 `proot-distro login debian -- bash -c 'gh auth login -h github.com -p https -w && gh auth setup-git'`
 (muestra un código: abrilo en github.com/login/device). Después, en una sesión de Claude con carpeta `/root`:
 "cloná AdrianoPistoia/pixel-launcher en /root/launcher". Por ejemplo:
@@ -127,11 +124,11 @@ copiá `build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk` a /sdcard/Downloa
 sin él sale con versionCode 2 y Android rechaza el downgrade (`-d` no sirve si el instalado es release). Desde
 la PC, por adb Wi-Fi, conviene el release arm64 (17 MB): el debug pesa 158 MB y la conexión se corta.
 Instalar el launcher lo cierra; Android lo vuelve a abrir, la pestaña reconecta y la sesión sigue (vive en
-Termux). Si el build nuevo no arranca, el launcher del sistema queda de respaldo.
+el server propio). Si el build nuevo no arranca, el launcher del sistema queda de respaldo.
 
 ## Plugin `pixel-terminal` y uso del plan
 
-`bridge.js` lleva embebido un plugin (`PLUGIN_FILES`) que reescribe en `~/.pixel/plugin/` cada vez que arranca y carga con
+El engine lleva embebido un plugin (`PLUGIN_FILES`) que reescribe en `~/.pixel/plugin/` cada vez que arranca y carga con
 `--plugin-dir` (en el lugar, sin red ni caché). Es a nivel sesión y no del repo: las sesiones corren en la carpeta que
 elijas, así que un `.claude/` del repo no les llegaría. Bajo `claude -p` corren hooks y skills; monitores y mods no.
 

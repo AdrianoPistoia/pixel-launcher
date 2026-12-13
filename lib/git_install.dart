@@ -7,7 +7,7 @@ import 'package:archive/archive.dart';
 import 'claude.dart';
 import 'engine.dart' show sq;
 
-/// git para Claude sin Termux ni proot. No hay un git estático para arm64, así que se baja el git de Debian trixie
+/// git para Claude. No hay un git estático para arm64, así que se baja el git de Debian trixie
 /// (la misma distro y glibc que el loader de `$pixelRoot/lib`) con las librerías de las que depende (curl, gnutls,
 /// krb5…; la lista sale de las dependencias del índice de paquetes, no está fija) y se corre con el loader explícito
 /// desde unos wrappers. Medido en el teléfono: init, commit, rebase, fetch y clone por HTTPS andan; el push llega a

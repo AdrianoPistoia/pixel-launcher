@@ -1,4 +1,5 @@
 # Shell propio (reemplazo de Shizuku): plan de integración
+> **Histórico.** Los `spikes/` y `termux/` citados acá se borraron del repo (siguen en el historial de git); Shizuku y el puente de Termux ya no existen.
 
 Estado (2026-12-12): **hitos 1 y 2 hechos**; **hitos 3, 4 y 5 escritos, sin compilar ni probar en el teléfono** (ver "Hito 3", "Hito 4" y "Hito 5"). Hitos 6–7 pendientes.
 Origen de todo lo medido: `spikes/shizuku/README.md` (secciones Estado y "Sin código de emparejado") y `spikes/shizuku/tools/RUNBOOK.md`.

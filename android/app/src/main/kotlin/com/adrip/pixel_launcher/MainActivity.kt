@@ -199,25 +199,6 @@ class MainActivity : FlutterActivity() {
                     host.deleteAppWidgetId(call.argument<Int>("id")!!)
                     result.success(null)
                 }
-                // Pestaña TERMINAL: corre bash de Termux con estos argumentos, en segundo plano o en una
-                // sesión visible. Requiere allow-external-apps=true en ~/.termux/termux.properties.
-                "termux" -> result.success(
-                    runCatching {
-                        startService(
-                            Intent("com.termux.RUN_COMMAND")
-                                .setClassName("com.termux", "com.termux.app.RunCommandService")
-                                .putExtra("com.termux.RUN_COMMAND_PATH", "$TERMUX/usr/bin/bash")
-                                .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", call.argument<List<String>>("args")!!.toTypedArray())
-                                .putExtra("com.termux.RUN_COMMAND_WORKDIR", "$TERMUX/home")
-                                .putExtra("com.termux.RUN_COMMAND_BACKGROUND", call.argument<Boolean>("background") == true)
-                                .putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0"), // la sesión nueva queda al frente
-                        )
-                        // Android 10+ no deja que el servicio de Termux abra su pantalla desde atrás (haría falta "Mostrar sobre otras apps"): la abrimos nosotros, que estamos al frente
-                        if (call.argument<Boolean>("background") != true) {
-                            startActivity(Intent().setClassName("com.termux", "com.termux.app.TermuxActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }
-                        null
-                    }.getOrElse { it.message ?: "no se pudo hablar con Termux" },
                 )
                 // Carpeta de caché real del launcher (la única que el FileProvider comparte; systemTemp de Dart es code_cache)
                 "cacheDir" -> result.success(cacheDir.absolutePath)
@@ -263,7 +244,7 @@ class MainActivity : FlutterActivity() {
                     val ext = call.argument<String>("ext")!!
                     result.success(appsViewing(ext))
                 }
-                // Instalador de paquetes del sistema (nunca Termux). null = no se pudo saber
+                // Instalador de paquetes del sistema. null = no se pudo saber
                 "installerPkg" -> {
                     val l = appsViewing("apk").map { it["pkg"]!! }
                     result.success(l.firstOrNull { it.contains("packageinstaller") } ?: l.firstOrNull())
@@ -284,26 +265,11 @@ class MainActivity : FlutterActivity() {
                         null
                     }.getOrElse { it.message ?: "no se pudo abrir" },
                 )
-                "termuxPermission" -> {
-                    if (checkSelfPermission(RUN_COMMAND) == PackageManager.PERMISSION_GRANTED) {
-                        result.success(true)
-                    } else {
-                        await(result)
-                        requestPermissions(arrayOf(RUN_COMMAND), TERMUX_PERMISSION)
-                    }
-                }
                 // Vuelve al launcher tras abrir otra app (Android 10+ restringe arrancar servicios desde atrás)
                 "toFront" -> {
                     startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
                     result.success(null)
                 }
-                // Trae Termux al frente (si su proceso murió, lo levanta)
-                "openTermux" -> result.success(
-                    runCatching {
-                        startActivity(Intent().setClassName("com.termux", "com.termux.app.TermuxActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        null
-                    }.getOrElse { it.message ?: "no se pudo abrir Termux" },
-                )
                 // Procesos largos por el server propio (modo stream): streamOpen{id,cmd} y las tramas vuelven a Dart
                 // como chan.invokeMethod("stream", {id, kind: O|E|X, data: bytes, code}).
                 "streamOpen" -> {
@@ -499,7 +465,6 @@ class MainActivity : FlutterActivity() {
         val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://$packageName.files/x.$ext"), mime)
         return packageManager.queryIntentActivities(i, 0)
             .distinctBy { it.activityInfo.packageName }
-            .filter { !(ext == "apk" && it.activityInfo.packageName.startsWith("com.termux")) }
             .map { mapOf("pkg" to it.activityInfo.packageName, "label" to it.loadLabel(packageManager).toString()) }
     }
 
@@ -531,7 +496,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != TERMUX_PERMISSION && requestCode != NOTIF_PERMISSION) return
+        if (requestCode != NOTIF_PERMISSION) return
         pending?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         pending = null
     }
@@ -564,10 +529,7 @@ class MainActivity : FlutterActivity() {
         const val PICK_FILES = 7
         const val PICK_WIDGET = 3
         const val CONFIGURE_WIDGET = 4
-        const val TERMUX_PERMISSION = 5
         const val NOTIF_PERMISSION = 7
-        const val RUN_COMMAND = "com.termux.permission.RUN_COMMAND"
-        const val TERMUX = "/data/data/com.termux/files"
     }
 }
 

@@ -13,8 +13,8 @@ import 'install.dart';
 import 'lang.dart';
 import 'stats.dart';
 
-/// Reemplazo en Dart de `termux/bridge.js`: habla el mismo protocolo de mensajes `{op: ...}` que consume
-/// `Bridge`, pero lanza claude por el server propio (modo stream, uid 2000) en vez de por Termux.
+/// Motor de sesiones de Claude: habla el protocolo de mensajes `{op: ...}` que consume
+/// `Bridge` y lanza claude por el server propio (modo stream, uid 2000).
 /// Estado: registro de sesiones en SharedPreferences; transcripts y adjuntos en `$pixelRoot/home`.
 const _voice =
     '\n\n<voz>Respuesta para leer en voz alta: máximo 2 oraciones cortas, la conclusión primero, sin introducción ni resumen final. '

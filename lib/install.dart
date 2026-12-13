@@ -9,7 +9,7 @@ import 'apps.dart';
 import 'claude.dart';
 import 'git_install.dart';
 
-/// Carpeta definitiva de Claude sin Termux: la del usuario shell (uid 2000), fuera de los datos de la app,
+/// Carpeta definitiva de Claude: la del usuario shell (uid 2000), fuera de los datos de la app,
 /// así limpiar la app no la borra. Ver docs/termux-propio.md (S4).
 const pixelRoot = '/data/local/tmp/pixel';
 const _glibcLibs = {'ld-linux-aarch64.so.1', 'libc.so.6', 'libm.so.6', 'libdl.so.2', 'libpthread.so.0', 'librt.so.1'};

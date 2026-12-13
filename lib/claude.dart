@@ -17,7 +17,7 @@ import 'tabs.dart';
 import 'tts.dart';
 import 'ui.dart';
 
-// Claude Code en el teléfono (docs/terminal.md): cliente del puente de Termux, servidor MCP del
+// Claude Code en el teléfono (docs/terminal.md): engine propio, servidor MCP del
 // launcher y política de permisos.
 
 /// Para mostrar diálogos desde fuera del árbol (los pedidos de permiso del MCP).
@@ -42,35 +42,6 @@ final Future<String> claudeToken = () async {
   return n;
 }();
 
-// ─── Termux ──────────────────────────────────────────────────────────────────
-
-Future<void> _termux(List<String> args, {bool background = false}) async {
-  if (await native.invokeMethod<bool>('termuxPermission') != true) {
-    throw 'Falta el permiso "Ejecutar comandos en Termux".';
-  }
-  final err = await native.invokeMethod<String>('termux', {'args': args, 'background': background});
-  if (err != null) throw err;
-}
-
-/// Arranca el puente en segundo plano (mata el anterior si había).
-Future<void> startBridge() async => _termux([
-  '-c',
-  await rootBundle.loadString('termux/start.sh'),
-  'start',
-  await rootBundle.loadString('termux/bridge.js'),
-  await claudeToken,
-], background: true);
-
-/// Instala Debian, node y Claude Code (con [toolchain], también JDK, Android SDK y Flutter) en una sesión visible.
-Future<void> setupTermux({bool toolchain = false}) async => _termux([
-  '-c',
-  await rootBundle.loadString('termux/setup.sh'),
-  'setup',
-  await claudeToken,
-  if (toolchain) '--toolchain',
-]);
-
-Future<void> loginClaude() => _termux(['-c', 'proot-distro login debian -- claude']);
 
 /// Un archivo elegido para adjuntar: copia en la carpeta de la app (path), nombre original y tamaño.
 class Attachment {
@@ -139,7 +110,7 @@ String? usageReset(Map info, DateTime now) {
 
 // ─── Puente ──────────────────────────────────────────────────────────────────
 
-/// Conexión con `bridge.js`: NDJSON por TCP. Las sesiones y sus eventos viven acá y no en la
+/// Estado de las sesiones de Claude: lo que manda el engine propio (`lib/engine.dart`). Las sesiones y sus eventos viven acá y no en la
 /// pestaña, porque PageView destruye las páginas que no se ven.
 class QueuedMsg {
   QueuedMsg(this.cwd, this.text, this.files, this.voice);
@@ -166,9 +137,8 @@ class Bridge extends ChangeNotifier {
     });
   }
 
-  Socket? _socket;
-  Engine? _engine; // sin Termux: claude corre por el server propio (lib/engine.dart)
-  bool get connected => _socket != null || _engine != null;
+  Engine? _engine; // claude corre por el server propio (lib/engine.dart)
+  bool get connected => _engine != null;
   List<Map<String, dynamic>> sessions = [];
   final events = <String, List<Map<String, dynamic>>>{}; // id → eventos de stream-json
   final busy = <String>{}; // sesiones con un turno en curso
@@ -212,7 +182,7 @@ class Bridge extends ChangeNotifier {
 
   Future<bool> connect() => _connecting ??= _connect().whenComplete(() => _connecting = null);
 
-  /// ¿Hay claude instalado por el instalador propio y el server andando? Entonces no hace falta Termux.
+  /// ¿Hay claude instalado por el instalador propio y el server andando?
   Future<bool> _ownEngineReady() async {
     if ((await shellStatus())?['backend'] != 'server') return false;
     await installer.check();
@@ -221,111 +191,41 @@ class Bridge extends ChangeNotifier {
 
   Future<bool> _connect() async {
     if (connected) return true;
-    if (await _ownEngineReady()) {
-      _engine = Engine(_msg);
-      _send({'op': 'hello'});
-      refreshSessions();
-      for (final MapEntry(key: id, value: cwd) in _open.entries) {
-        events[id] = [];
-        _send({'op': 'open', 'id': id, 'cwd': cwd});
-      }
-      say(null);
-      return true;
+    if (!await _ownEngineReady()) return false;
+    _engine = Engine(_msg);
+    _send({'op': 'hello'});
+    refreshSessions();
+    for (final MapEntry(key: id, value: cwd) in _open.entries) {
+      events[id] = [];
+      _send({'op': 'open', 'id': id, 'cwd': cwd});
     }
-    if (_bridgeSource.isEmpty) _bridgeSource = await rootBundle.loadString('termux/bridge.js');
-    try {
-      final s = await Socket.connect(InternetAddress.loopbackIPv4, 8765, timeout: const Duration(seconds: 2));
-      s.done.ignore(); // los errores de escritura llegan también por el stream
-      s.writeln(jsonEncode({'token': await claudeToken}));
-      _socket = s;
-      utf8.decoder
-          .bind(s)
-          .transform(const LineSplitter())
-          .listen(_line, onDone: _drop, onError: (_) => _drop(), cancelOnError: true);
-      _send({'op': 'hello'}); // ¿el puente es el de esta versión? (ver _line)
-      refreshSessions();
-      for (final MapEntry(key: id, value: cwd) in _open.entries) {
-        events[id] = [];
-        _send({'op': 'open', 'id': id, 'cwd': cwd});
-      }
-      say(null);
-      return true;
-    } on SocketException {
-      return false;
-    }
+    say(null);
+    return true;
   }
 
-  /// Conecta por el engine propio (sin Termux). Si no se puede, dice qué falta; nunca lanza Termux.
+  /// Conecta por el engine propio. Si no se puede, dice qué falta.
   Future<void> connectOwn() async {
     say('Conectando…');
     if (await connect()) return;
     say('No conecté: instalá claude (INSTALAR CLAUDE) y arrancá el server propio en SYS > SHELL PROPIO.');
   }
 
-  /// Conecta; si el puente no corre (o [restart], para cargar un bridge.js nuevo), lo arranca en
-  /// Termux y espera hasta 15 s. Reiniciar corta las sesiones; se retoman con el próximo mensaje.
-  Future<void> connectOrStart({bool restart = false}) async {
-    say('Conectando…');
-    if (await connect()) {
-      if (_engine == null || !restart) return;
-      _drop();
-      if (await connect()) return;
-    }
-    _restarted = restart; // un puente recién reiniciado ya es el nuevo: no reiniciar en bucle
-    if (restart) {
-      _drop();
-    } else if (await connect()) {
-      return;
-    }
-    say('Arrancando el puente en Termux…');
-    await startBridge();
-    // que start.sh llegue a matar el viejo: si no, conectamos con él justo antes de que muera
-    if (restart) await Future<void>.delayed(const Duration(seconds: 3));
-    for (var i = 0; i < 15 && !await connect(); i++) {
-      await Future<void>.delayed(const Duration(seconds: 1));
-    }
-    if (!connected) {
-      // Termux con el proceso muerto a veces ignora el servicio desde atrás: abrirlo lo levanta
-      say('Abriendo Termux…');
-      await native.invokeMethod<String>('openTermux');
-      await Future<void>.delayed(const Duration(seconds: 2));
-      await startBridge();
-      for (var i = 0; i < 15 && !await connect(); i++) {
-        await Future<void>.delayed(const Duration(seconds: 1));
-      }
-    }
-    if (!connected) say('No arrancó: ¿instalaste el entorno? Mirá ~/.pixel-bridge.out en Termux.');
+  /// Corta y vuelve a conectar el engine. Corta las sesiones; siguen con el próximo mensaje.
+  Future<void> reconnect() async {
+    _drop();
+    await connectOwn();
   }
 
   void _drop() {
-    _socket?.destroy();
-    _socket = null;
     _engine = null;
     busy.clear();
     live.clear();
     notifyListeners();
   }
 
-  void _send(Map<String, dynamic> m) {
-    final e = _engine;
-    if (e != null) {
-      e.handle(m);
-    } else {
-      _socket?.writeln(jsonEncode(m));
-    }
-  }
+  void _send(Map<String, dynamic> m) => _engine?.handle(m);
 
-  void _line(String l) {
-    final Map<String, dynamic> m;
-    try {
-      m = jsonDecode(l) as Map<String, dynamic>;
-    } on FormatException {
-      return;
-    }
-    _msg(m);
-  }
-
-  /// Un mensaje del puente (Termux) o del engine propio.
+  /// Un mensaje del engine propio.
   void _msg(Map<String, dynamic> m) {
     final id = m['id'] as String?;
     switch (m['op']) {
@@ -371,8 +271,6 @@ class Bridge extends ChangeNotifier {
         live.remove(id);
         refreshSessions();
       case 'hello':
-        final v = RegExp(r'const VERSION = (\d+)').firstMatch(_bridgeSource)?[1];
-        if (_engine == null && '${m['version']}' != v) _restartOld();
         // último aviso de límite que guardó el puente: el USO muestra datos reales aunque todavía no hayas mandado nada
         final saved = m['usage'];
         if (saved is Map && saved['info'] is Map) {
@@ -386,28 +284,11 @@ class Bridge extends ChangeNotifier {
         _stats.remove(m['req'])?.complete(m);
       case 'error':
         final msg = m['message'] as String?;
-        // un puente viejo no conoce 'hello': es de una versión anterior del launcher
-        if (msg == 'op desconocida: hello') {
-          _restartOld();
-          return;
-        }
         busy.remove(id); // p. ej. no pudo lanzar claude
         live.remove(id);
         say(msg);
     }
     notifyListeners();
-  }
-
-  var _restarted = false;
-  var _bridgeSource = '';
-
-  /// Puente de otra versión (se reinstaló el launcher): se reinicia solo, una vez por conexión.
-  /// Corta las sesiones; siguen con el próximo mensaje.
-  Future<void> _restartOld() async {
-    if (_restarted) return;
-    _restarted = true;
-    say('El puente es de una versión vieja: reiniciándolo…');
-    await connectOrStart(restart: true);
   }
 
   final _files = <String, Completer<Map>>{};
@@ -509,9 +390,9 @@ class Bridge extends ChangeNotifier {
   final _stats = <String, Completer<Map>>{};
 
   /// Hechos de uso de Claude de los últimos [days] días (transcripts + registro de turnos), ver lib/stats.dart.
-  /// Solo con el engine propio: el puente de Termux no conoce la op.
+  /// Solo con el engine propio.
   Future<List<StatEv>> stats(int days) async {
-    if (_engine == null) throw 'Las estadísticas necesitan la terminal sin Termux (CONECTAR en TERMINAL).';
+    if (_engine == null) throw 'Las estadísticas necesitan CONECTAR en TERMINAL.';
     final req = uuid4();
     final c = _stats[req] = Completer<Map>();
     _send({'op': 'stats', 'req': req, 'days': days});

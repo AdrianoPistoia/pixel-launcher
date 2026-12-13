@@ -10,7 +10,7 @@ import android.os.IBinder;
 /**
  * Servicio en primer plano. mode=auto: relanza el server sin código (Auto.run).
  * mode=pair: espera el diálogo "Vincular con código", publica una notificación con RemoteInput para escribir el código
- * ahí mismo (como Shizuku) y empareja. Al terminar relanza el server.
+ * ahí mismo y empareja. Al terminar relanza el server.
  */
 public class PairService extends Service {
     private static final String CH = "pair";

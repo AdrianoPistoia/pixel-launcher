@@ -6,7 +6,7 @@ import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 
-/** Resultado de un comando: mismo formato que el `{code,out,err}` que devolvía Shizuku. */
+/** Resultado de un comando: `{code,out,err}`. */
 data class ShellResult(val code: Int, val out: String, val err: String)
 
 /** Lo que contesta `__info__`. */
