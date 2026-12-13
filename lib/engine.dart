@@ -291,8 +291,8 @@ class Engine {
     });
     final args = sessionArgs(id: id, resume: await _transcript(id, cwd) != null, mcpJson: mcp, plugin: _pluginOk);
     final cmd =
-        'mkdir -p ${sq(cwd)} && cd ${sq(cwd)} && NO_PROXY=127.0.0.1,localhost PATH=$pixelRoot/bin:\$PATH '
-        'exec ${claudeCmd(args.map(sq).join(' '))}';
+        'mkdir -p ${sq(cwd)} && cd ${sq(cwd)} && exec '
+        '${claudeCmd(args.map(sq).join(' '))}';
     _procs[id] = false;
     _decoders[id] = LineDecoder((l) => _stdoutLine(id, l));
     try {

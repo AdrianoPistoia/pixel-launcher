@@ -74,3 +74,9 @@ Por medir: si el redirect del navegador llega a un puerto local o solo da códig
 - `lib/login.dart`: `claudeLogin` arranca `tail -f in.txt | claude auth login > login.log` por el server, espera la URL (medido: aparece en <6 s), la abre con un Intent VIEW, pide el código con `askText` y lo agrega a `in.txt`; confirma con `claude auth status` (hasta 30 s). `claudeLogout` = `claude auth logout`. Botones en los pasos de TERMINAL.
 - Medido: al matar el `tail`, `claude auth login` queda vivo; hay que matar también `lib/claude auth login`. Y `pkill -f PATRON` dentro de `sh -c` se mata a sí mismo (el sh contiene el patrón): usar `[t]ail`, `[l]ib/…`.
 - El flujo completo (pegar código → loggedIn) ya se midió a mano en S3; desde la UI queda por probar con el APK.
+
+## S9 (2026-12-13): bash, ripgrep y git (paso 7)
+- Sin shell POSIX propio la tool Bash de claude falla: "No suitable shell found. Claude CLI requires a Posix shell environment" (`$SHELL=/bin/sh` no alcanza). Con `SHELL=$pixelRoot/bin/bash` responde `echo`, `uname -m` → aarch64 y `rg --version` por la tool Bash.
+- bash estático (robxu9/bash-static 5.2.015, musl aarch64, 2,4 MB, sha256 `8877ad33…54ca`) y ripgrep 16.0.0 musl (tar.gz, binario 4,4 MB, sha256 del tar `374f1886…0110`): bajan por `curl` del sistema desde GitHub. Los instala `Installer._tools`; `claudeCmd` ahora arranca con `env HOME=… SHELL=… PATH=… NO_PROXY=…` (sirve con `exec`, así matar el sh mata a claude).
+- toybox del sistema (210 comandos: find, grep, sed, awk, tar, curl, …) ya cubre lo básico; no hay jq/node/python.
+- **git: PENDIENTE.** No hay binario estático arm64 oficial. Opciones: (a) git de Debian con el loader glibc + wrapper (libcurl arrastra ~15 libs para HTTPS); (b) git de Alpine (apk = tar.gz, musl dinámico, también muchas libs); (c) dejar git como parte del módulo opcional de Termux. Mientras tanto, claude sin git no puede commitear/pushear desde el teléfono.

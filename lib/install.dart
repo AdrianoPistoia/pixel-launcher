@@ -13,11 +13,16 @@ import 'claude.dart';
 const pixelRoot = '/data/local/tmp/pixel';
 const _glibcLibs = {'ld-linux-aarch64.so.1', 'libc.so.6', 'libm.so.6', 'libdl.so.2', 'libpthread.so.0', 'librt.so.1'};
 const _debPool = 'https://deb.debian.org/debian/pool/main/g/glibc/';
+const _bashUrl = 'https://github.com/robxu9/bash-static/releases/download/5.2.015-1.2.3-2/bash-linux-aarch64';
+const _bashSha = '8877ad33344af461ed801066322fd9a7808cd73e4e81087da228e32e8fad54ca';
+const _rgUrl =
+    'https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-unknown-linux-musl.tar.gz';
+const _rgSha = '374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110';
 const _releases = 'https://downloads.claude.ai/claude-code-releases';
 
-/// Comando que corre claude con el loader glibc explícito (no hay /lib64 en Android).
+/// Comando que corre claude con el loader glibc explícito (no hay /lib64 en Android). Empieza con `env`: sirve con `exec`.
 String claudeCmd(String args) =>
-    'HOME=$pixelRoot/home $pixelRoot/lib/ld-linux-aarch64.so.1 --library-path $pixelRoot/lib $pixelRoot/lib/claude $args';
+    'env HOME=$pixelRoot/home SHELL=$pixelRoot/bin/bash PATH=$pixelRoot/bin:\$PATH NO_PROXY=127.0.0.1,localhost $pixelRoot/lib/ld-linux-aarch64.so.1 --library-path $pixelRoot/lib $pixelRoot/lib/claude $args';
 
 final installer = Installer();
 
@@ -89,6 +94,7 @@ class Installer extends ChangeNotifier {
       if (st?['backend'] != 'server') throw 'Primero arrancá el server propio en SYS > SHELL PROPIO.';
       await runShell('mkdir -p $pixelRoot/bin $pixelRoot/lib $pixelRoot/home $pixelRoot/dl');
       await _libs(extDir);
+      await _tools();
       await _claude();
       await check();
       if (version == null) throw 'claude no arranca después de instalar';
@@ -128,6 +134,44 @@ class Installer extends ChangeNotifier {
 
   /// Ordena nombres de .deb por versión (2.41-12+deb13u5 → partes numéricas).
   static String _key(String n) => RegExp(r'\d+').allMatches(n).map((m) => m[0]!.padLeft(5, '0')).join('.');
+
+  /// bash y ripgrep estáticos (musl) en `$pixelRoot/bin`: la tool Bash de claude exige un shell POSIX real
+  /// (medido: sin $SHELL válido responde "No suitable shell found"). Fijados por sha256.
+  Future<void> _tools() async {
+    final have = await runShell('ls $pixelRoot/bin');
+    final names = '${have?['out']}'.split('\n').toSet();
+    Future<void> get(String what, String script, String sha, String file) async {
+      _set('Bajando $what…');
+      final r = await runShell(script);
+      if (r?['code'] != 0) throw 'no pude bajar $what: ${r?['err']}';
+      final h = await runShell('sha256sum $file');
+      if (!'${h?['out']}'.startsWith(sha)) {
+        await runShell('rm -f $file');
+        throw 'sha256 de $what no coincide';
+      }
+    }
+
+    if (!names.contains('bash')) {
+      await get(
+        'bash',
+        'cd $pixelRoot/bin && curl -fsSL -o bash $_bashUrl && chmod 755 bash',
+        _bashSha,
+        '$pixelRoot/bin/bash',
+      );
+    }
+    if (!names.contains('rg')) {
+      await get(
+        'ripgrep',
+        'cd $pixelRoot/dl && curl -fsSL -o rg.tgz $_rgUrl',
+        _rgSha,
+        '$pixelRoot/dl/rg.tgz',
+      );
+      final r = await runShell(
+        'cd $pixelRoot/dl && tar xzf rg.tgz && cp ripgrep-*/rg ../bin/rg && chmod 755 ../bin/rg; rm -rf rg.tgz ripgrep-*',
+      );
+      if (r?['code'] != 0) throw 'no pude instalar rg: ${r?['err']}';
+    }
+  }
 
   Future<void> _claude() async {
     _set('Consultando versión de claude…');
