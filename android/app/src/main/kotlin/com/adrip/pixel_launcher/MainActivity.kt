@@ -199,7 +199,6 @@ class MainActivity : FlutterActivity() {
                     host.deleteAppWidgetId(call.argument<Int>("id")!!)
                     result.success(null)
                 }
-                )
                 // Carpeta de caché real del launcher (la única que el FileProvider comparte; systemTemp de Dart es code_cache)
                 "cacheDir" -> result.success(cacheDir.absolutePath)
                 // Miniatura PNG de la primera página de un PDF o del primer cuadro de un video. Devuelve la ruta o null.
