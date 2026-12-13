@@ -30,11 +30,21 @@ const _kill = 'pkill -f "[t]ail -f $pixelRoot/home/in.txt"; pkill -f "[l]ib/clau
 
 Future<String> claudeLogin(BuildContext context) async {
   const h = '$pixelRoot/home';
-  final r = await runShell(
-    'mkdir -p $h && cd $h && $_kill; rm -f in.txt login.log; : > in.txt; '
-    '(setsid nohup sh -c ${sq('tail -f $h/in.txt | ${claudeCmd('auth login')} > $h/login.log 2>&1')} >/dev/null 2>&1 &)',
-  );
-  if (r?['code'] != 0) return 'No pude arrancar el login: ${r?['err']}';
+  Map? r;
+  try {
+    // El kill va en su propia llamada: si compartiera línea de comando con el `tail -f`/`claude auth login` que se
+    // lanzan, el `pkill -f` coincidiría con su propio sh -c y se mataría (código 143).
+    await runShell(_kill);
+    r = await runShell(
+      'mkdir -p $h || exit 11; cd $h || exit 12; rm -f in.txt login.log; : > in.txt || exit 13; '
+      '(setsid nohup sh -c ${sq('tail -f $h/in.txt | ${claudeCmd('auth login')} > $h/login.log 2>&1')} >/dev/null 2>&1 &); exit 0',
+    );
+  } catch (e) {
+    return 'No pude arrancar el login: el shell propio no contesta ($e). Mirá SYS → SHELL PROPIO (¿server vivo tras instalar el APK?).';
+  }
+  if (r?['code'] != 0) {
+    return 'No pude arrancar el login (código ${r?['code']}): ${'${r?['err']}${r?['out']}'.replaceAll('null', '').trim()}';
+  }
   String? url;
   for (var i = 0; i < 40 && url == null; i++) {
     await Future<void>.delayed(const Duration(milliseconds: 500));
