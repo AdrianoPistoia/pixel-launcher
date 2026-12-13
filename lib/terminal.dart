@@ -9,6 +9,7 @@ import 'apps.dart';
 import 'claude.dart';
 import 'files.dart';
 import 'install.dart';
+import 'login.dart';
 import 'pad.dart';
 import 'projects.dart';
 import 'tabs.dart';
@@ -435,7 +436,13 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
         'Lo anterior más JDK, Android SDK y Flutter, para compilar el launcher acá.',
         () => setupTermux(toolchain: true),
       ),
-      ('LOGIN', 'Abre Claude en Termux para hacer /login con tu cuenta.', loginClaude),
+      (
+        'LOGIN (SIN TERMUX)',
+        'Abre el navegador para entrar con tu cuenta de Claude y te pide pegar el código que muestra.',
+        () async => bridge.say(await claudeLogin(context)),
+      ),
+      ('LOGOUT', 'Cierra la sesión de Claude en este teléfono.', () async => bridge.say(await claudeLogout())),
+      ('LOGIN (TERMUX)', 'Abre Claude en Termux para hacer /login con tu cuenta.', loginClaude),
       (
         'PROCESOS FANTASMA',
         'Apaga el límite de procesos de Android 12+ (si no, corta las sesiones largas). '
