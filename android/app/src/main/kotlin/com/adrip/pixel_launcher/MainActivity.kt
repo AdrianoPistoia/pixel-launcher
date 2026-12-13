@@ -32,6 +32,9 @@ import java.util.Locale
 @Volatile private var autoAbierto = false
 
 class MainActivity : FlutterActivity() {
+    private var chan: MethodChannel? = null
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val streams = java.util.concurrent.ConcurrentHashMap<String, com.adrip.pixel_launcher.shell.ShellStream>()
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var ttsRate = 1f
@@ -110,7 +113,8 @@ class MainActivity : FlutterActivity() {
                 }
             },
         )
-        MethodChannel(engine.dartExecutor.binaryMessenger, "pixel_launcher").setMethodCallHandler { call, result ->
+        chan = MethodChannel(engine.dartExecutor.binaryMessenger, "pixel_launcher")
+        chan!!.setMethodCallHandler { call, result ->
             when (call.method) {
                 "ttsSpeak" -> { ttsSpeak(call.argument<String>("text") ?: "", (call.argument<Double>("speed") ?: 1.0).toFloat(), call.argument<String>("lang") ?: "es"); result.success(null) }
                 "ttsStop" -> { tts?.stop(); ttsQueued = null; SherpaTts.stop(); result.success(null) }
@@ -300,6 +304,45 @@ class MainActivity : FlutterActivity() {
                         null
                     }.getOrElse { it.message ?: "no se pudo abrir Termux" },
                 )
+                // Procesos largos por el server propio (modo stream): streamOpen{id,cmd} y las tramas vuelven a Dart
+                // como chan.invokeMethod("stream", {id, kind: O|E|X, data: bytes, code}).
+                "streamOpen" -> {
+                    val id = call.argument<String>("id")!!
+                    val cmd = call.argument<String>("cmd")!!
+                    Thread {
+                        val st = runCatching {
+                            val c = com.adrip.pixel_launcher.shell.Auto.client(this)
+                                ?: throw NoShell("Shell propio sin configurar: andá a SYS > SHELL PROPIO")
+                            val line = if ('\n' in cmd) "eval \"\$(echo ${android.util.Base64.encodeToString(cmd.toByteArray(), android.util.Base64.NO_WRAP)} | base64 -d)\"" else cmd
+                            c.stream(line)
+                        }
+                        runOnUiThread { st.fold({ result.success(true) }, { result.error("stream", it.message, null) }) }
+                        val stream = st.getOrNull() ?: return@Thread
+                        streams[id] = stream
+                        var code = -1
+                        runCatching {
+                            while (true) {
+                                val f = stream.next() ?: break
+                                if (f.kind == 'X') { code = f.code; break }
+                                runOnUiThread { chan?.invokeMethod("stream", mapOf("id" to id, "kind" to f.kind.toString(), "data" to f.data)) }
+                            }
+                        }
+                        streams.remove(id)
+                        runCatching { stream.close() }
+                        runOnUiThread { chan?.invokeMethod("stream", mapOf("id" to id, "kind" to "X", "code" to code)) }
+                    }.start()
+                }
+                "streamWrite" -> {
+                    val s = streams[call.argument<String>("id")!!]
+                    val b = call.argument<ByteArray>("data")!!
+                    writer.execute { runCatching { s?.write(b) } } // un solo hilo: las escrituras salen en orden
+                    result.success(s != null)
+                }
+                "streamKill" -> {
+                    val s = streams.remove(call.argument<String>("id")!!)
+                    Thread { runCatching { s?.close() } }.start() // el server mata el proceso al perder la conexión
+                    result.success(s != null)
+                }
                 // Comando como usuario shell (uid 2000): por el server propio. Devuelve {code, out, err}.
                 "shell" -> {
                     val cmd = call.argument<String>("cmd")!!
