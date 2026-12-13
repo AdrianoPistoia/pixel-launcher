@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'apps.dart';
 import 'claude.dart';
+import 'gitgraph.dart';
 import 'install.dart';
 import 'lang.dart';
 
@@ -447,17 +448,28 @@ class Engine {
   Future<void> _git(Map<String, dynamic> m) async {
     final cwd = realCwd('${m['cwd'] ?? ''}');
     Future<Map?> git(String args) => runShell('git -C ${sq(cwd)} $args 2>&1');
+    final show = m['show'];
+    if (show != null) {
+      // detalle de un commit (el hash se valida: va a un shell)
+      if (show is! String || !RegExp(r'^[0-9a-f]{7,40}$').hasMatch(show)) {
+        return emit({'op': 'git', 'req': m['req'], 'error': 'hash inválido'});
+      }
+      final r = await git('show --stat --date=iso --format=%H%n%an%n%ad%n%n%B $show');
+      return emit({'op': 'git', 'req': m['req'], 'show': '${r?['out']}'.trimRight()});
+    }
     final b = await git('rev-parse --abbrev-ref HEAD');
     if (b?['code'] != 0) {
       return emit({'op': 'git', 'req': m['req'], 'error': '${b?['out']}'.trim().split('\n').first});
     }
     final st = await git('status -sb'), lg = await git('log --graph --decorate --oneline --all -n 60');
+    final gr = await runShell('git -C ${sq(cwd)} log --all --date-order -n 120 --format=${sq(gitLogFormat)} 2>/dev/null');
     emit({
       'op': 'git',
       'req': m['req'],
       'branch': '${b?['out']}'.trim(),
       'status': '${st?['out']}'.trimRight(),
       'log': '${lg?['out']}'.trimRight(),
+      'graph': '${gr?['out']}',
     });
   }
 }

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'apps.dart';
 import 'claude.dart';
+import 'gitgraph.dart';
 import 'ui.dart';
 
 // Archivos que genera Claude en la sesión (Write): se traen del puente y se abren con otra app.
@@ -484,20 +486,76 @@ class _GitPaneState extends State<GitPane> {
             final r = snap.data;
             if (r == null) return Text('cargando…', style: Px.text.copyWith(color: Px.dimText));
             final small = Px.text.copyWith(fontSize: Px.sz(16));
-            return ListView(
+            final graph = r['graph'] is String ? layoutGraph(parseGitLog(r['graph'] as String)) : <GraphRow>[];
+            final lanes = min(graphWidth(graph), 8); // más carriles que eso se recortan
+            return ListView.builder(
               padding: const EdgeInsets.only(right: Px.unit * 2, bottom: Px.unit * 2),
-              children: [
-                Text('RAMA: ${r['branch']}', style: Px.text.copyWith(color: Px.accent)),
-                const SizedBox(height: 4),
-                Text('${r['status']}', style: small),
-                const SizedBox(height: 8),
-                Text('${r['log']}', style: small),
-              ],
+              // sin árbol (puente viejo): el historial en texto de siempre
+              itemCount: 2 + (graph.isEmpty ? 1 : graph.length),
+              itemBuilder: (context, i) {
+                if (i == 0) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text('RAMA: ${r['branch']}', style: Px.text.copyWith(color: Px.accent)),
+                  );
+                }
+                if (i == 1) return Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('${r['status']}', style: small));
+                if (graph.isEmpty) return Text('${r['log']}', style: small);
+                final row = graph[i - 2], c = row.commit;
+                final head = c.refs.any((x) => x.kind == RefKind.head);
+                final refs = c.refs.map((x) => '[$x] ').join();
+                return SizedBox(
+                  height: _gitRow,
+                  child: Row(
+                    children: [
+                      ClipRect(
+                        child: CustomPaint(
+                          size: Size(lanes * _gitLane, _gitRow),
+                          painter: GraphPainter(row, _gitLane, head: head),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: PixelTile(
+                            label: '$refs${c.subject}',
+                            onTap: () => _detail(c),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
             );
           },
         ),
       ),
     ],
+  );
+
+  static const _gitRow = 44.0; // alto de una fila del árbol
+  static const _gitLane = 14.0; // ancho de un carril
+
+  /// Detalle de un commit: autor, fecha, mensaje completo y archivos tocados (`git show --stat`).
+  void _detail(GitCommit c) => showPixelDialog<void>(
+    context,
+    c.short,
+    (_) => FutureBuilder<String>(
+      future: bridge.gitShow(widget.cwd, c.hash),
+      builder: (context, snap) => ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.6),
+        child: SingleChildScrollView(
+          child: Text(
+            snap.hasError
+                ? '${snap.error}'
+                : snap.data ?? 'cargando…',
+            style: Px.code.copyWith(color: snap.hasData ? Px.fg : Px.dimText),
+          ),
+        ),
+      ),
+    ),
   );
 }
 

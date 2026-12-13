@@ -17,6 +17,10 @@ class Px {
   static Color get dim => gu ? const Color(0xFF2E5A78) : const Color(0xFF6B5E7A); // bordes y decoración
   static Color get dimText => gu ? const Color(0xFF7FA3BD) : const Color(0xFF9C90AC); // texto secundario
   static Color get hi => gu ? const Color(0xFF39C7E8) : fg; // relleno de lo elegido
+  /// Colores de los carriles del árbol de commits (se repiten si hay más ramas que colores).
+  static Color lane(int i) => (gu
+      ? const [Color(0xFF39C7E8), Color(0xFFF0913A), Color(0xFF8FD16A), Color(0xFFD66BA0), Color(0xFFB59CFF), Color(0xFFE8D45A)]
+      : const [Color(0xFF7BD389), Color(0xFFE8D9A8), Color(0xFF6FB7E8), Color(0xFFE88A8A), Color(0xFFC79CF0), Color(0xFFE8B86F)])[i % 6];
   static Color get userBubble => gu
       ? const Color(0xE6247A9E)
       : const Color(0xFF2F6F8F); // celeste apagado y casi opaco: el texto claro se sigue leyendo
