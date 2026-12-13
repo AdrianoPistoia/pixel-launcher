@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pixel_launcher/claude.dart';
 import 'package:pixel_launcher/terminal.dart';
+import 'package:pixel_launcher/github.dart';
 import 'package:pixel_launcher/files.dart';
 
 const cwd = '/root/proyecto';
@@ -11,6 +12,7 @@ Ask shell(String c) => decide('mcp__launcher__android_shell', {'cmd': c}, cwd, t
 
 void main() {
   markdownExtraTests();
+  githubTests();
   test('lectura libre, también nuestras tools con prefijo', () {
     expect(decide('Read', {'file_path': '/etc/passwd'}, cwd, turnApproved: false), Ask.allow);
     expect(decide('mcp__launcher__apps', {}, cwd, turnApproved: false), Ask.allow);
@@ -342,5 +344,13 @@ void markdownExtraTests() {
   });
   test('mermaidHtml escapa el código', () {
     expect(mermaidHtml('graph TD\nA-->B'), contains('A--&gt;B'));
+  });
+}
+
+void githubTests() {
+  test('github: identidad con mail noreply y línea de credencial', () {
+    final i = githubIdentity({'login': 'ada', 'id': 7, 'name': ' '});
+    expect((i.name, i.email), ('ada', '7+ada@users.noreply.github.com'));
+    expect(credentialLine('ada', 'ghp_x'), 'https://ada:ghp_x@github.com');
   });
 }

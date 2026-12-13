@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'apps.dart';
 import 'claude.dart';
 import 'files.dart';
+import 'github.dart';
 import 'install.dart';
 import 'login.dart';
 import 'pad.dart';
@@ -454,6 +455,12 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
         () async => bridge.say(await claudeLogin(context)),
       ),
       ('LOGOUT', 'Cierra la sesión de Claude en este teléfono.', () async => bridge.say(await claudeLogout())),
+      (
+        'GITHUB: CONECTAR',
+        'Abre GitHub en la página que crea el token con los permisos justos; lo pegás acá y queda guardado para git y Claude.',
+        () async => bridge.say(await githubConnect(context)),
+      ),
+      ('GITHUB: DESCONECTAR', 'Borra el token guardado en este teléfono.', () async => bridge.say(await githubDisconnect())),
       (
         'PROCESOS FANTASMA',
         'Apaga el límite de procesos de Android 12+ (si no, corta las sesiones largas). '
