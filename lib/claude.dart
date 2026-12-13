@@ -196,8 +196,16 @@ class Bridge extends ChangeNotifier {
   String? status; // último aviso o error, para mostrar en la pestaña
   Future<bool>? _connecting;
 
+  Timer? _statusTimer;
+
+  /// Muestra un aviso (null lo borra). Se borra solo: dura más cuanto más largo es (4 a 15 s).
   void say(String? s) {
     status = s;
+    _statusTimer?.cancel();
+    if (s != null) {
+      final ms = (3000 + s.length * 70).clamp(4000, 15000);
+      _statusTimer = Timer(Duration(milliseconds: ms), () => say(null));
+    }
     notifyListeners();
   }
 
@@ -375,7 +383,7 @@ class Bridge extends ChangeNotifier {
         }
         busy.remove(id); // p. ej. no pudo lanzar claude
         live.remove(id);
-        status = msg;
+        say(msg);
     }
     notifyListeners();
   }

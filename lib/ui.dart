@@ -373,3 +373,32 @@ Future<String?> askText(BuildContext context, String title, {String hint = '', S
     ),
   );
 }
+
+/// Aviso enmarcado (no es una notificación de Android): un rectángulo con el mensaje en una o dos líneas;
+/// tocarlo lo expande con todo el detalle y volver a tocarlo lo contrae. Lo borra quien lo maneja
+/// (`Bridge.say` lo borra solo a los pocos segundos y al cambiar de vista).
+class ToastTile extends StatefulWidget {
+  const ToastTile(this.text, {super.key});
+  final String text;
+
+  @override
+  State<ToastTile> createState() => _ToastTileState();
+}
+
+class _ToastTileState extends State<ToastTile> {
+  bool open = false;
+
+  @override
+  void didUpdateWidget(ToastTile old) {
+    super.didUpdateWidget(old);
+    if (old.text != widget.text) open = false; // un aviso nuevo empieza contraído
+  }
+
+  @override
+  Widget build(BuildContext context) => PixelTile(
+    label: widget.text,
+    selected: true,
+    maxLines: open ? null : 2,
+    onTap: () => setState(() => open = !open),
+  );
+}

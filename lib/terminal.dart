@@ -354,11 +354,13 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
   }
 
   bool _topSet = false; // este build dejó botones arriba a la derecha
+  String? _viewKey; // vista y sesiones del último build: si cambia, se borra el aviso
 
   @override
   void dispose() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (topActions.value?.$1 == widget.tab) topActions.value = null;
+      bridge.say(null); // cambiar de pestaña también borra el aviso
     });
     for (final c in _scrolls.values) {
       c.dispose();
@@ -397,6 +399,12 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!_topSet && topActions.value?.$1 == widget.tab) topActions.value = null;
       });
+      // los avisos son del lugar donde nacieron: al cambiar de vista o de sesión se borran
+      final viewKey = '${c['view']}|$session|${c['session2']}';
+      if (_viewKey != null && _viewKey != viewKey && bridge.status != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => bridge.say(null));
+      }
+      _viewKey = viewKey;
       return Focus(
         skipTraversal: true, // solo escucha Y: que el D-pad no se detenga en este nodo
         onKeyEvent: (_, e) {
@@ -497,7 +505,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
             ],
           ),
         ),
-        if (bridge.status != null) Text(bridge.status!, style: Px.text.copyWith(color: Px.accent)),
+        if (bridge.status != null) ToastTile(bridge.status!),
       ],
     );
   }
@@ -1209,7 +1217,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
           for (final p in projects.children(null)) ..._projectTree(p, byId, 1, () => i++),
           for (final s in loose) _sessionRow(s, i++),
           const SizedBox(height: 8),
-          if (bridge.status != null) Text(bridge.status!, style: Px.text.copyWith(color: Px.accent)),
+          if (bridge.status != null) ToastTile(bridge.status!),
           _hint(
             '* = corriendo · mantené y arrastrá: sobre el medio de otra arma un proyecto, en el borde la acomoda arriba o abajo · ... o ${padLabel(PadButton.menu)} menú',
           ),
@@ -1566,7 +1574,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
           },
         ),
         const SizedBox(height: 8),
-        if (bridge.status != null) Text(bridge.status!, style: Px.text.copyWith(color: Px.accent)),
+        if (bridge.status != null) ToastTile(bridge.status!),
         Wrap(
           spacing: 8,
           runSpacing: 4,
