@@ -14,3 +14,11 @@ Opciones y costo/beneficio: `docs/termux-opciones.html`. Se descarta la opción 
 2. Sesión `-p` completa con stream-json desde el server (reemplaza `bridge.js`).
 3. bash/git/rg: binarios estáticos o toybox del sistema.
 4. Cómo distribuir los ~400 MB (descarga en el primer uso, no en el APK).
+
+## Repo/app aparte: terminal sin launcher (propuesta)
+Para quien conserva su launcher. El server de shell (Java + ShellClient.kt) ya es independiente; terminal/claude/files/tts importan tabs, projects, apps, utilities y views y hay que desacoplarlos. Camino recomendado: paquete compartido `pixel_core` y dos apps; alternativa barata: flavor con otro applicationId en este repo. Riesgo: el emparejado del server es por app. Detalle en `docs/termux-opciones.html` §8.
+
+## S2 medido (2026-12-13): red desde claude sin proot — NO anda todavía
+- El shell propio sí tiene red: `ping api.anthropic.com` resuelve (160.79.104.10) y responde; existen `curl`, `nc`, `toybox` en /system/bin.
+- `claude -p "hola"` con `ANTHROPIC_API_KEY` falso se cuelga sin imprimir nada (timeout 15-40 s, stdin cerrado). Pasa también con `ANTHROPIC_BASE_URL=http://127.0.0.1:1` y con `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, así que no está confirmado que sea DNS (glibc no tiene `/etc/resolv.conf`; bionic lo resuelve por netd).
+- Hipótesis a probar: (a) resolución glibc sin resolv.conf, (b) claude espera algo del entorno (TTY, /tmp, TMPDIR, SSL certs). Pruebas: `TMPDIR` propio, `SSL_CERT_FILE` con los CA de Android, `strace` si existe, y un proxy HTTP CONNECT en el server (resuelve con el resolver de Android; claude respeta `HTTPS_PROXY`).

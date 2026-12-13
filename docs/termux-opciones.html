@@ -39,7 +39,7 @@
 <body>
 
 <h1>Alfa 2: ¿cómo dejamos de depender de Termux y proot?</h1>
-<p class="sub">Conclusión de la charla del 2026-12-12. Basado en <code>termux/bridge.js</code>, <code>termux/setup.sh</code> y <code>spikes/termux/README.md</code>. Nada de esto está medido todavía: son hipótesis.</p>
+<p class="sub">Actualizado 2026-12-13. Basado en <code>termux/bridge.js</code>, <code>termux/setup.sh</code>, <code>spikes/termux/README.md</code> y la medición S1 (<code>docs/termux-propio.md</code>). La opción C ya está medida; el resto sigue siendo hipótesis.</p>
 
 <h2>1. Qué necesitamos de verdad</h2>
 <p class="dim">Hoy Termux + proot resuelve tres cosas distintas con la misma herramienta pesada.</p>
@@ -57,7 +57,7 @@
   <tr><th>Opción</th><th>Idea</th><th>Costo</th><th>Qué se pierde</th></tr>
   <tr><td><b>A.</b> Seguir con Termux + proot</td><td>Lo de hoy</td><td><span class="tag t-ok">0</span></td><td>Dos apps, <code>allow-external-apps</code>, F-Droid, fricción de instalación.</td></tr>
   <tr><td><b>B.</b> proot propio</td><td>Empaquetar proot y bajar Debian</td><td><span class="tag t-bad">ALTO</span></td><td>Depende de W^X y SELinux (S1/S2). ~300 MB de rootfs y mantener un userland.</td></tr>
-  <tr class="pick"><td><b>C.</b> Claude como binario nativo</td><td>Correr <code>claude</code> empaquetado como <code>.so</code> o vía <code>linker64</code>, sin Debian</td><td><span class="tag t-warn">MEDIO</span></td><td>Sin glibc puede no arrancar. Sin Linux, Claude pierde bash/git/rg normales.</td></tr>
+  <tr class="pick"><td><b>C.</b> Claude como binario nativo <span class="tag t-ok">MEDIDO: ANDA</span></td><td>Correr <code>claude</code> (ELF glibc) por el shell propio con el loader glibc explícito, sin Debian ni proot</td><td><span class="tag t-warn">MEDIO</span></td><td>Hay que llevar ~2,7 MB de glibc más los ~400 MB de claude. Faltan bash/git/rg y verificar login y red.</td></tr>
   <tr class="pick"><td><b>D.</b> El shell propio como entorno</td><td>Claude opera sobre Android real (uid 2000): <code>pm</code>, <code>am</code>, <code>settings</code>, <code>/sdcard</code></td><td><span class="tag t-ok">BAJO</span></td><td>Faltan git, node, rg. Toybox es limitado.</td></tr>
   <tr><td><b>E.</b> Claude remoto</td><td>El launcher habla con un puente en la PC o un servidor</td><td><span class="tag t-ok">BAJO</span></td><td>Depende de la red y de la PC prendida. Contradice la autonomía.</td></tr>
   <tr><td><b>F.</b> API directa</td><td>El launcher implementa su propio agente</td><td><span class="tag t-bad">MUY ALTO</span></td><td>Reimplementar herramientas, sesiones, MCP, permisos. Se pierde Claude Code.</td></tr>
@@ -76,30 +76,67 @@
 <div class="box"><b>Armar proot propio (B) es la peor relación costo/beneficio.</b> Reimplementamos <code>proot-distro</code>, que ya funciona, para ahorrar una app y un permiso. El beneficio real es de instalación y fricción, no de capacidad.</div>
 <div class="box ok"><b>El punto que decide todo es C.</b> Si el binario de Claude Code corre solo, el punto 1 queda resuelto sin proot ni rootfs. bash/git/rg pueden venir del shell propio (D) o de binarios estáticos. Compilar el launcher queda como extra, y ahí Termux puede seguir como <b>módulo opcional</b>.</div>
 
+<h2>4b. Lo que ya se midió (S1)</h2>
+<div class="box ok"><b>Claude Code 2.1.331 corre sin proot.</b> Se copiaron <code>claude</code> y 6 librerías glibc (<code>ld-linux-aarch64.so.1</code>, libc, libm, libdl, libpthread, librt) a <code>/data/local/tmp</code> y, como uid 2000 vía el server propio, <code>./ld-linux-aarch64.so.1 --library-path . ./claude --version</code> devolvió la versión (código 0). <code>claude -p</code> arranca en 0,48 s y llega hasta pedir <code>/login</code>.<br>Anda porque el dominio <code>shell</code> puede ejecutar de <code>/data/local/tmp</code> (no le aplica W^X de las apps). Esto vuelve innecesarias B y la parte de empaquetar como <code>.so</code> de C.</div>
+<p><b>Sin medir todavía:</b> login OAuth, red/DNS sin <code>/etc/resolv.conf</code>, sesión <code>-p</code> completa con stream-json, bash/git/rg, supervivencia con pantalla apagada y reemplazo de <code>bridge.js</code>.</p>
+
 <h2>5. Plan propuesto</h2>
 <div class="flow">
-  <div class="step"><b>1. Spike barato</b><br>Probar S1 y C juntos: meter un binario de prueba y el de <code>claude</code> como <code>.so</code> con targetSdk 36 en Android 16. Medir peso y si arranca sin glibc.</div>
+  <div class="step"><b>1. Spike barato (HECHO)</b><br>S1: <code>claude</code> corre por el shell propio con loader glibc explícito.</div>
   <div class="arrow">→</div>
-  <div class="step"><b>2a. Si C anda</b><br>Arrancar <code>claude</code> desde el launcher y reemplazar <code>bridge.js</code>. Después cubrir bash/git/rg (D o binarios estáticos).</div>
+  <div class="step"><b>2a. C anda: ahora</b><br>Login y red, sesión stream-json desde el server (reemplaza <code>bridge.js</code>), después bash/git/rg estáticos o toybox.</div>
   <div class="arrow">/</div>
-  <div class="step"><b>2b. Si no anda</b><br>Recién ahí S2 (proot empaquetado), sabiendo que es el camino caro.</div>
+  <div class="step"><b>2b. Descartado</b><br>S2 (proot empaquetado): ya no hace falta.</div>
   <div class="arrow">→</div>
   <div class="step"><b>3. Decidir</b><br>Si compilar el launcher en el teléfono es requisito o lujo.</div>
 </div>
 
-<h2>6. Preguntas abiertas</h2>
-<div class="qs">
-  <p class="q"><b>¿Compilar el launcher desde el teléfono es imprescindible</b> o puede quedar como módulo opcional?</p>
-  <p class="q"><b>¿Qué molesta más de Termux hoy:</b> instalarlo, los permisos o depender de F-Droid? Define si vale pagar el costo de B.</p>
-  <p class="q"><b>¿Te sirve que Claude opere sobre Android real</b> (shell uid 2000) en vez de un Debian aislado, aunque pierda algunas herramientas de Linux?</p>
-</div>
+<h2>5b. Que todo venga en el build</h2>
+<p class="dim">Objetivo: instalar el APK y que ande, sin bajar ni copiar nada a mano.</p>
+<table>
+  <tr><th>Pieza</th><th>Peso</th><th>Dónde va</th><th>Estado</th></tr>
+  <tr><td>Librería sherpa-onnx (AAR)</td><td>56 MB</td><td>Ya dentro del APK (<code>libs/</code>)</td><td><span class="tag t-ok">en el build</span></td></tr>
+  <tr><td>Modelos de voz (Piper)</td><td>55-130 MB c/u</td><td>NO van en el APK: el usuario pone el suyo en <code>Android/data/&lt;app&gt;/files/tts/&lt;modelo&gt;/</code> y aparece en la lista</td><td><span class="tag t-warn">falta importador</span></td></tr>
+  <tr><td>Scripts y puente (<code>termux/</code>)</td><td>chico</td><td>Assets de Flutter</td><td><span class="tag t-ok">en el build</span></td></tr>
+  <tr><td>Binario <code>claude</code> + glibc</td><td>~400 MB</td><td>Descarga en el primer uso (no en el APK), por el server propio</td><td><span class="tag t-warn">pendiente</span></td></tr>
+  <tr><td>bash / git / rg estáticos</td><td>decenas de MB</td><td>Assets del APK o descarga junto con claude</td><td><span class="tag t-warn">pendiente</span></td></tr>
+</table>
+<div class="box">Los modelos quedan fuera del APK: cada usuario trae el suyo. Hoy la app ya lista cualquier carpeta Piper (con <code>.onnx</code>, <code>tokens.txt</code> y <code>espeak-ng-data</code>) que esté en su carpeta externa; falta un botón para importarla desde cualquier lugar.</div>
 
-<h2>7. Riesgos conocidos</h2>
-<ul>
-  <li><b>W^X (Android 10+):</b> con targetSdk 36 no se pueden ejecutar binarios de <code>files/</code>; solo los empaquetados en el APK como librerías nativas.</li>
-  <li><b>Licencias:</b> proot es GPL-2.0 y termux-app GPLv3. Revisar antes de empaquetar.</li>
-  <li><b>Procesos fantasma:</b> sigue haciendo falta el ajuste; ahora lo cubre el shell propio (PROCESOS FANTASMA) más el servicio <code>KeepAlive</code>.</li>
-</ul>
+<h2>6. Preguntas abiertas (con propuesta)</h2>
+<p class="dim">Sin respuesta tuya todavía: cada una trae una propuesta por defecto, a confirmar.</p>
+<table>
+  <tr><th>Pregunta</th><th>Propuesta</th><th>Por qué</th></tr>
+  <tr><td>¿Compilar el launcher desde el teléfono es imprescindible?</td><td><b>Módulo opcional.</b> El núcleo corre sin Termux; quien quiera compilar instala Termux aparte.</td><td>JDK + SDK + Flutter son ~3 GB y solo salen builds debug arm64. No justifica atar el núcleo a Termux.</td></tr>
+  <tr><td>¿Claude sobre Android real (uid 2000) en vez de Debian?</td><td><b>Sí, más herramientas estáticas</b> (bash, git, rg) bajadas en el primer uso.</td><td>S1 mostró que anda. Se pierden node y apt; solo importa si Claude los necesita para tu flujo.</td></tr>
+  <tr><td>¿Cómo llega el binario de claude (~400 MB)?</td><td><b>Descarga en el primer uso</b>, a <code>/data/local/tmp</code> por el server propio.</td><td>Mantiene el APK chico y evita redistribuir un binario de Anthropic. Alternativa: importar el archivo a mano.</td></tr>
+  <tr><td>¿Qué molesta más de Termux hoy?</td><td>Ya no decide nada: la opción B (proot propio) está descartada.</td><td>Queda como dato de prioridad, no de arquitectura.</td></tr>
+</table>
+
+<h2>7. Riesgos y estado</h2>
+<table>
+  <tr><th>Riesgo</th><th>Estado</th><th>Mitigación</th></tr>
+  <tr><td><b>W^X (Android 10+)</b></td><td><span class="tag t-ok">resuelto en S1</span></td><td>Se ejecuta desde <code>/data/local/tmp</code> como uid 2000 con el loader glibc explícito.</td></tr>
+  <tr><td><b>Persistencia en <code>/data/local/tmp</code></b></td><td><span class="tag t-warn">sin medir</span></td><td>Puede borrarse al reiniciar o limpiar; el launcher debe verificar y rebajar si falta.</td></tr>
+  <tr><td><b>Server propio caído</b></td><td><span class="tag t-warn">parcial</span></td><td>Todo depende de él: se relanza al abrir el launcher (hito 6, 9,5 s); la depuración inalámbrica se apaga al reiniciar.</td></tr>
+  <tr><td><b>Login OAuth y red/DNS</b></td><td><span class="tag t-bad">sin medir</span></td><td>Bloqueante para reemplazar <code>bridge.js</code>: es lo próximo a probar.</td></tr>
+  <tr><td><b>Licencias</b></td><td><span class="tag t-ok">acotado</span></td><td>Sin proot ni termux-app empaquetados deja de aplicar GPL. glibc (LGPL) se baja, no se redistribuye; claude también se baja.</td></tr>
+  <tr><td><b>Procesos fantasma</b></td><td><span class="tag t-ok">cubierto</span></td><td>PROCESOS FANTASMA del shell propio más el servicio <code>KeepAlive</code>.</td></tr>
+  <tr><td><b>Pantalla apagada</b></td><td><span class="tag t-warn">sin medir</span></td><td>Probar que claude sobreviva en segundo plano con el servicio de primer plano.</td></tr>
+</table>
+
+<h2>8. Repo aparte: app de terminal sin launcher</h2>
+<p class="dim">Para quien no quiere cambiar su launcher pero sí usar esta terminal y el arnés de Claude. Propuesta, aún sin repo creado.</p>
+<table>
+  <tr><th>Pieza</th><th>Hoy</th><th>En la app aparte</th></tr>
+  <tr><td>Server propio de shell (Java: <code>Server</code>, <code>AdbBridge</code>, <code>PairService</code>, <code>Auto</code>) y <code>ShellClient.kt</code></td><td>Dentro del launcher, sin dependencias de él</td><td><b>Se mueve tal cual.</b> Es el corazón y ya es independiente.</td></tr>
+  <tr><td>Terminal, Claude, archivos, TTS (<code>terminal.dart</code> 1845 líneas, <code>claude.dart</code> 1146, <code>files.dart</code>, <code>tts.dart</code> + <code>SherpaTts.kt</code>)</td><td>Importan <code>tabs</code>, <code>projects</code>, <code>apps</code>, <code>pad</code>, <code>ui</code>, <code>utilities</code>, <code>views</code>: acoplados al launcher</td><td>Hay que cortar esos imports: sacar lo que usa <code>apps</code> (uso de apps), <code>tabs</code> y <code>utilities</code>.</td></tr>
+  <tr><td>Estética (<code>Px</code>, <code>PixelTile</code>)</td><td><code>ui.dart</code>, 375 líneas</td><td>Se copia o se saca a un paquete compartido.</td></tr>
+</table>
+<div class="box ok"><b>Estructura recomendada:</b> un paquete compartido (<code>pixel_core</code>: server de shell, Claude, TTS, estética) del que dependen dos apps: el launcher y la terminal. Evita mantener dos copias que se desvíen.</div>
+<div class="box"><b>Alternativa más barata:</b> un segundo <code>applicationId</code> (flavor) en este mismo repo que arranque solo la pestaña TERMINAL. Cero duplicación, pero un solo repo y un solo ciclo de versiones.</div>
+<div class="box"><b>Cuidado:</b> el server propio y su emparejado de depuración inalámbrica son por app. Si el usuario instala las dos, cada una necesita su propio emparejado, o hay que dejar que una sola dueña del server atienda a ambas.</div>
+<p><b>Decisiones que faltan:</b> repo separado con paquete compartido o flavor; nombre y applicationId; si arranca solo con Claude o con terminal genérica.</p>
 
 </body>
 </html>
