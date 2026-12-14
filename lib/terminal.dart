@@ -918,7 +918,8 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
       ),
     );
     final cwd = input.text.trim();
-    input.dispose();
+    // el TextField sigue en el árbol durante la animación de salida del diálogo: se libera cuando ya terminó
+    Future<void>.delayed(const Duration(seconds: 1), input.dispose);
     if (ok != true || cwd.isEmpty) return;
     final id = uuid4();
     bridge.skipPerms[id] = skip;
