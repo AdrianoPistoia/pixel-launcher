@@ -201,17 +201,20 @@ class Engine {
   static const importSource = '/sdcard/Documents/claude-sessions';
 
   /// Copia los transcripts de `<src>/<carpeta>/<id>.jsonl` (y su carpeta `<id>/`) a `$_claudeDir/projects/<cwd real>`
-  /// y registra las sesiones que falten en la lista. No pisa nada. Devuelve un resumen.
+  /// y registra las sesiones que falten en la lista. Solo pisa un transcript si el de origen es más grande.
+  /// También recorre la carpeta propia: si la lista se perdió (reinstalar con otra firma borra las preferencias) los
+  /// transcripts siguen ahí y se vuelven a registrar. Devuelve un resumen.
   Future<String> importSessions([String src = importSource]) async {
     await _load();
     final r = await runShell(
-      r"""for f in SRC/*/*.jsonl; do [ -f "$f" ] || continue; """
+      r"""for f in SRC/*/*.jsonl OWN/*/*.jsonl; do [ -f "$f" ] || continue; """
       r"""printf '%s\t%s\t' "$f" "$(stat -c %Y "$f")"; """
       r"""grep -m1 -o '"cwd":"[^"]*"' "$f" | head -n1 | tr -d '\n'; printf '\t'; """
       r"""grep -m1 '"type":"user","message"' "$f" | head -c 8000 | tr -d '\n'; echo; done"""
-          .replaceFirst('SRC', sq(src).replaceAll(r'$', r'\$')),
+          .replaceFirst('SRC', sq(src).replaceAll(r'$', r'\$'))
+          .replaceFirst('OWN', sq('$_claudeDir/projects').replaceAll(r'$', r'\$')),
     );
-    if (r == null || r['code'] != 0 && '${r['out']}'.trim().isEmpty) return 'No pude leer $src: ${r?['err'] ?? 'sin shell'}';
+    if (r == null) return 'No pude leer $src: sin shell';
     var files = 0, added = 0;
     for (final line in '${r['out']}'.split('\n')) {
       final p = line.split('\t');
@@ -223,10 +226,13 @@ class Engine {
       if (cm != null) cwd = (() { try { return jsonDecode('"${cm[1]}"') as String; } catch (_) { return cm[1]!; } })();
       final dest = '$_claudeDir/projects/${projectDir(realCwd(cwd))}';
       final dir = f.substring(0, f.lastIndexOf('/'));
-      final c = await runShell(
-        'mkdir -p ${sq(dest)} && cp -n ${sq(f)} ${sq(dest)}/ && { [ ! -d ${sq('$dir/$id')} ] || cp -rn ${sq('$dir/$id')} ${sq(dest)}/; }',
+      final c = dir == dest ? null : await runShell(
+        'mkdir -p ${sq(dest)} && '
+        // el transcript se refresca si el de origen es más grande (una sesión que siguió); lo demás, solo lo que falte
+        'if [ ! -e ${sq('$dest/$id.jsonl')} ] || [ \$(stat -c %s ${sq(f)}) -gt \$(stat -c %s ${sq('$dest/$id.jsonl')}) ]; '
+        'then cp -f ${sq(f)} ${sq(dest)}/; fi && { [ ! -d ${sq('$dir/$id')} ] || cp -rn ${sq('$dir/$id')} ${sq(dest)}/; }',
       );
-      if (c?['code'] != 0) continue;
+      if (c != null && c['code'] != 0) continue;
       files++;
       if (_sessions.containsKey(id)) continue;
       var title = '';
