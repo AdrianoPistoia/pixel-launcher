@@ -29,6 +29,11 @@ class Stt extends ChangeNotifier {
   StreamSubscription<Map>? _sub;
   Completer<String?>? _done;
 
+  void _end() {
+    final d = _done;
+    if (d != null && !d.isCompleted) d.complete(null);
+  }
+
   void _set(SttState s) {
     state = s;
     notifyListeners();
@@ -56,7 +61,7 @@ class Stt extends ChangeNotifier {
           heard = true;
           notifyListeners();
         case 'end':
-          _done?.complete(null); // el VAD cortó
+          _end(); // el VAD cortó
       }
     });
     _set(SttState.listening);
@@ -71,12 +76,12 @@ class Stt extends ChangeNotifier {
   }
 
   /// Segundo toque: corta ya; el [finish] que está esperando sigue con la transcripción.
-  void endNow() => _done?.complete(null);
+  void endNow() => _end();
 
   /// Corta la grabación y transcribe. Se puede llamar a mano (segundo toque) o por el VAD.
   Future<String> stop() async {
     if (state != SttState.listening) return '';
-    _done?.complete(null);
+    _end();
     await _sub?.cancel();
     _set(SttState.transcribing);
     try {
@@ -99,6 +104,9 @@ class Stt extends ChangeNotifier {
       String f(String k) => ((r![k] as num?) ?? 0).round().toString();
       last = '[$lang] ${f('audioMs')} ms de audio → ${f('totalMs')} ms (mel ${f('melMs')}, enc ${f('encMs')}, decoder ${f('stepsMs')}, conexión ${f('connectMs')})';
       return '${r['text']}'.trim();
+    } catch (e) {
+      last = "error: $e";
+      return "";
     } finally {
       _set(SttState.idle);
     }
@@ -108,7 +116,7 @@ class Stt extends ChangeNotifier {
   Future<void> cancel() async {
     if (state != SttState.listening) return;
     await _sub?.cancel();
-    _done?.complete(null);
+    _end();
     await native.invokeMethod('sttCancel');
     _set(SttState.idle);
   }
