@@ -84,6 +84,16 @@ class MainActivity : FlutterActivity() {
         runCatching { host.stopListening() }
     }
 
+    private var sttPerm: (() -> Unit)? = null
+    private var sttDenied: (() -> Unit)? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 77) return
+        val ok = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        (if (ok) sttPerm else sttDenied)?.invoke(); sttPerm = null; sttDenied = null
+    }
+
     private fun await(result: MethodChannel.Result) {
         pending?.success(null)
         pending = result
@@ -119,6 +129,28 @@ class MainActivity : FlutterActivity() {
                 "ttsSpeak" -> { ttsSpeak(call.argument<String>("text") ?: "", (call.argument<Double>("speed") ?: 1.0).toFloat(), call.argument<String>("lang") ?: "es"); result.success(null) }
                 "ttsStop" -> { tts?.stop(); ttsQueued = null; SherpaTts.stop(); result.success(null) }
                 "extDir" -> result.success(getExternalFilesDir(null)?.absolutePath)
+                // Voz a texto: graba (pide el permiso si falta) y avisa por "sttEvent" (level / speech / end).
+                "sttStart" -> {
+                    val go = {
+                        val e = SttMic.start { k, v -> runOnUiThread { chan?.invokeMethod("sttEvent", mapOf("type" to k, "v" to v)) } }
+                        result.success(e)
+                    }
+                    if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) go()
+                    else { sttPerm = go; sttDenied = { result.success("permiso de micrófono denegado") }; requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 77) }
+                }
+                // Corta la grabación y transcribe en el servidor del NPU: {text, tiempos} | {error} | {text: ""} sin voz.
+                "sttFinish" -> {
+                    val port = call.argument<Int>("port") ?: 5701
+                    val lang = call.argument<String>("lang") ?: "es"
+                    val wait = call.argument<Int>("waitMs") ?: 20000
+                    val audio = SttMic.finish()
+                    if (audio == null) result.success(mapOf("text" to "", "noSpeech" to true))
+                    else writer.execute {
+                        val r = try { SttMic.transcribe(port, lang, audio, wait) } catch (e: Exception) { mapOf("error" to (e.message ?: e.toString())) }
+                        runOnUiThread { result.success(r) }
+                    }
+                }
+                "sttCancel" -> { SttMic.finish(); result.success(null) }
                 "ttsModels" -> result.success(SherpaTts.models(this))
                 // Habla con un modelo neuronal; responde al terminar con las métricas (o {error}).
                 "ttsSherpa" -> {

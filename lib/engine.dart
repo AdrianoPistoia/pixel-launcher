@@ -12,6 +12,7 @@ import 'gitgraph.dart';
 import 'install.dart';
 import 'lang.dart';
 import 'stats.dart';
+import 'stt.dart';
 
 /// Motor de sesiones de Claude: habla el protocolo de mensajes `{op: ...}` que consume
 /// `Bridge` y lanza claude por el server propio (modo stream, uid 2000).
@@ -83,6 +84,10 @@ const deniedTools = [
 class Engine {
   Engine(this.emit) {
     native.setMethodCallHandler((call) async {
+      if (call.method == 'sttEvent') {
+        sttEvents.add(Map.from(call.arguments as Map));
+        return;
+      }
       if (call.method != 'stream') return;
       _frame(Map<String, dynamic>.from(call.arguments as Map));
     });

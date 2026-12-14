@@ -1,0 +1,117 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import 'apps.dart';
+import 'claude.dart';
+import 'install.dart';
+import 'lang.dart';
+
+/// Eventos del micrófono nativo (`SttMic.kt`): {type: level|speech|end, v}. El handler único del canal
+/// vive en `Engine`, que los reenvía acá.
+final sttEvents = StreamController<Map>.broadcast();
+
+enum SttState { idle, listening, transcribing }
+
+/// Voz a texto en la caja de mensajes. Whisper base corre en el NPU dentro de `sttsrv` (proceso nativo del shell,
+/// localhost [port]); se arranca recién al tocar el micrófono, en paralelo a la grabación, y se va solo tras
+/// 120 s sin uso (`STT_IDLE`). El idioma es el de las respuestas de Claude (`replyLang`, SYS): los nueve que
+/// ofrece SYS existen en Whisper; si algún día falta uno, el servidor responde `unsupported_lang` y se usa español.
+class Stt extends ChangeNotifier {
+  static const port = 5701;
+  static const upScript = '$pixelRoot/work/stt-npu/scripts/stt_up.sh';
+
+  SttState state = SttState.idle;
+  double level = 0; // 0..1
+  bool heard = false; // ya detectó voz
+  String? last; // métricas de la última transcripción o el error
+  Future<void>? _up;
+  StreamSubscription<Map>? _sub;
+  Completer<String?>? _done;
+
+  void _set(SttState s) {
+    state = s;
+    notifyListeners();
+  }
+
+  /// Empieza a grabar. Devuelve null si anduvo o el mensaje de error.
+  Future<String?> start() async {
+    if (state != SttState.idle) return null;
+    last = null;
+    heard = false;
+    level = 0;
+    _up = runShell('sh -c "$upScript $port" ').then<void>((_) {}, onError: (_) {}); // en paralelo al habla
+    final err = await native.invokeMethod<String>('sttStart');
+    if (err != null) {
+      last = err;
+      notifyListeners();
+      return err;
+    }
+    _sub = sttEvents.stream.listen((e) {
+      switch (e['type']) {
+        case 'level':
+          level = (e['v'] as num).toDouble();
+          notifyListeners();
+        case 'speech':
+          heard = true;
+          notifyListeners();
+        case 'end':
+          _done?.complete(null); // el VAD cortó
+      }
+    });
+    _set(SttState.listening);
+    return null;
+  }
+
+  /// Espera el corte automático (VAD) o un [stop] manual y devuelve el texto transcripto ('' si no hubo voz).
+  Future<String> finish() async {
+    _done = Completer<String?>();
+    await _done!.future;
+    return stop();
+  }
+
+  /// Segundo toque: corta ya; el [finish] que está esperando sigue con la transcripción.
+  void endNow() => _done?.complete(null);
+
+  /// Corta la grabación y transcribe. Se puede llamar a mano (segundo toque) o por el VAD.
+  Future<String> stop() async {
+    if (state != SttState.listening) return '';
+    _done?.complete(null);
+    await _sub?.cancel();
+    _set(SttState.transcribing);
+    try {
+      await _up;
+      var lang = replyLang.value;
+      var r = await native.invokeMethod<Map>('sttFinish', {'port': port, 'lang': lang, 'waitMs': 20000});
+      if (r?['error'] == 'unsupported_lang' && lang != 'es') {
+        // sin voz en ese idioma: se reintenta en español (el idioma por defecto del launcher)
+        lang = 'es';
+        r = await native.invokeMethod<Map>('sttFinish', {'port': port, 'lang': lang});
+      }
+      if (r == null || r['error'] != null) {
+        last = '${r?['error'] ?? 'sin respuesta'}';
+        return '';
+      }
+      if (r['noSpeech'] == true) {
+        last = 'no se oyó voz';
+        return '';
+      }
+      String f(String k) => ((r![k] as num?) ?? 0).round().toString();
+      last = '[$lang] ${f('audioMs')} ms de audio → ${f('totalMs')} ms (mel ${f('melMs')}, enc ${f('encMs')}, decoder ${f('stepsMs')}, conexión ${f('connectMs')})';
+      return '${r['text']}'.trim();
+    } finally {
+      _set(SttState.idle);
+    }
+  }
+
+  /// Descarta la grabación sin transcribir (cerrar el diálogo).
+  Future<void> cancel() async {
+    if (state != SttState.listening) return;
+    await _sub?.cancel();
+    _done?.complete(null);
+    await native.invokeMethod('sttCancel');
+    _set(SttState.idle);
+  }
+}
+
+final stt = Stt();

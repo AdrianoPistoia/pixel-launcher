@@ -16,6 +16,7 @@ import 'login.dart';
 import 'markdown.dart';
 import 'pad.dart';
 import 'projects.dart';
+import 'stt.dart';
 import 'tabs.dart';
 import 'tts.dart';
 import 'ui.dart';
@@ -639,6 +640,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
   );
 
   static const _lupa = ['..####..', '.#....#.', '#......#', '#......#', '.#....#.', '..####..', '.....###', '......##'];
+  static const _mic = ['..###...', '..###...', '#.###.#.', '#.###.#.', '.#####..', '..###...', '...#....', '..###...'];
 
   /// Comandos y skills: un buscador con su lupa y RECIENTES (las últimas 15 tools de la sesión).
   /// Elegir uno lo pone en el mensaje.
@@ -768,6 +770,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     final input = TextEditingController(text: bridge.textDrafts[id] ?? '');
     final files = bridge.drafts[id] ??= [];
     final sent = await _composeDialog(id, input, files);
+    stt.cancel(); // si se cerró grabando, se descarta
     // tocar afuera o volver no pierde lo escrito: queda de borrador para la próxima vez
     if (sent == null) {
       input.text.trim().isEmpty ? bridge.textDrafts.remove(id) : bridge.textDrafts[id] = input.text;
@@ -833,12 +836,51 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                     setLocal(() => files.addAll(picked));
                   },
                 ),
+                ListenableBuilder(
+                  listenable: stt,
+                  builder: (_, _) => PixelTile(
+                    leading: const PixelGlyph(_mic, size: Px.icon * 0.75),
+                    label: switch (stt.state) {
+                      SttState.idle => 'HABLAR',
+                      SttState.listening => stt.heard ? 'ESCUCHANDO ${'|' * (1 + (stt.level * 6).round())} · CORTAR' : 'ESCUCHANDO... · CORTAR',
+                      SttState.transcribing => 'TRANSCRIBIENDO...',
+                    },
+                    selected: stt.state == SttState.listening,
+                    pulse: stt.state != SttState.idle,
+                    onTap: () => _dictate(ctx, input),
+                  ),
+                ),
                 PixelTile(label: 'ENVIAR', onTap: () => Navigator.pop(ctx, input.text)),
               ],
+            ),
+            ListenableBuilder(
+              listenable: stt,
+              builder: (_, _) => stt.last == null
+                  ? const SizedBox.shrink()
+                  : Padding(padding: const EdgeInsets.only(top: 4), child: Text(stt.last!, style: Px.text.copyWith(color: Px.dim))),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  /// Micrófono de la caja de mensajes: un toque graba, un segundo toque (o el silencio) corta y transcribe;
+  /// el texto se inserta en el cursor. El idioma sale de SYS (`replyLang`), ver `stt.dart`.
+  Future<void> _dictate(BuildContext ctx, TextEditingController input) async {
+    if (stt.state == SttState.listening) return stt.endNow();
+    if (stt.state != SttState.idle) return;
+    final err = await stt.start();
+    if (err != null) return;
+    final text = await stt.finish();
+    if (!ctx.mounted || text.isEmpty) return;
+    final v = input.value;
+    final s = v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
+    final pre = v.text.substring(0, s.start), post = v.text.substring(s.end);
+    final sep = pre.isEmpty || pre.endsWith(' ') || pre.endsWith('\n') ? '' : ' ';
+    input.value = TextEditingValue(
+      text: '$pre$sep$text$post',
+      selection: TextSelection.collapsed(offset: pre.length + sep.length + text.length),
     );
   }
 
