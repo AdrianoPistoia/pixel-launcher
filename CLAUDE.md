@@ -26,3 +26,7 @@ El repo de verdad es GitHub (`AdrianoPistoia/pixel-launcher`, rama `main`); la P
 - Nunca `push --force` ni `reset --hard` sobre algo pusheado.
 - Trabajo largo o en paralelo con el otro lado: rama propia (`pc/<tema>` o `cel/<tema>`) y merge a `main` cuando esté listo.
 - Commits viejos de `launcher.bundle` (`98ccdaf`, `2656fe4`, …) eran fotos de prueba: todo su contenido ya está en `main`. Ignoralos.
+
+## Tools and skills index (one line each; details load on demand)
+
+- `flutter-verify` skill: how to run analyze, tests and the APK build (flutter lives in the Ubuntu proot, not on the Android PATH).

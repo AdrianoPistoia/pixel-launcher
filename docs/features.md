@@ -138,3 +138,5 @@ Estado: ✅ en el esqueleto · 🔜 siguiente (fácil, Flutter puro o un paquete
 | Pegasus | GPL-3.0 | Qt/QML | frontend de juegos | solo QML |
 
 **Por qué Flutter desde un esqueleto:** controlamos cada pixel (fuente, bordes, `FilterQuality.none`), hay hot reload en el celu y la licencia la elegís vos. FLauncher es la referencia para el canal nativo y la navegación con D-pad. Si alguna vez querés un fork en Kotlin, conviene Olauncher (look de terminal) o Kvaesitso (widgets y plugins).
+
+- Session list modes (TERMINAL): CLASSIC, COMPACT (one-line tree, search, running-only, fold all) and BOARD (running strip, project chips, grouped by activity). Mode persists; implemented, not yet built or tested on device.

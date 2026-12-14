@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'apps.dart';
 import 'claude.dart';
@@ -311,11 +312,20 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
   final _seen = <String, int>{}; // eventos ya mostrados por sesión: si llegan más, baja al final
   bool todosOpen = true; // el panel de tareas del chat, desplegado o solo la barra
   bool showSteps = false; // los pasos de instalación con el puente andando (LOGIN…)
+  // forma de la lista de sesiones: classic (la de siempre), compact (árbol de una línea) o board (por actividad)
+  String treeMode = 'classic';
+  String treeQuery = ''; // filtro de texto (compact y board)
+  bool runOnly = false; // solo las que están corriendo
+  final boardTags = <String>{}; // proyectos elegidos como filtro en board
+  final _prefsTree = SharedPreferencesAsync();
 
   @override
   void initState() {
     super.initState();
     bridge.connect(); // sin arrancar nada: si el puente no está, se ve la lista de pasos
+    _prefsTree.getString('tree_mode').then((m) {
+      if (m != null && mounted) setState(() => treeMode = m);
+    });
   }
 
   bool _topSet = false; // este build dejó botones arriba a la derecha
@@ -1164,6 +1174,212 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     ];
   }
 
+  // ---- formas alternativas de la lista de sesiones -------------------------------------------
+
+  void _setTreeMode(String m) {
+    setState(() => treeMode = m);
+    _prefsTree.setString('tree_mode', m);
+  }
+
+  bool _matchSession(Map<String, dynamic> s) {
+    if (runOnly && s['running'] != true) return false;
+    final q = treeQuery.toLowerCase();
+    return q.isEmpty || '${s['title']} ${s['cwd']}'.toLowerCase().contains(q);
+  }
+
+  static String _ago(Object? ms) {
+    if (ms is! int) return '';
+    final d = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ms));
+    if (d.inMinutes < 1) return 'now';
+    if (d.inHours < 1) return '${d.inMinutes}m';
+    if (d.inDays < 1) return '${d.inHours}h';
+    if (d.inDays < 14) return '${d.inDays}d';
+    return '${d.inDays ~/ 7}w';
+  }
+
+  /// Selector de forma + búsqueda + "solo corriendo", común a compact y board.
+  List<Widget> _treeBar() => [
+    Row(
+      children: [
+        for (final (m, l) in [('classic', 'CLASSIC'), ('compact', 'COMPACT'), ('board', 'BOARD')]) ...[
+          Expanded(
+            child: PixelTile(label: l, selected: treeMode == m, onTap: () => _setTreeMode(m)),
+          ),
+          if (m != 'board') const SizedBox(width: 4),
+        ],
+      ],
+    ),
+    if (treeMode != 'classic') ...[
+      const SizedBox(height: 4),
+      Row(
+        children: [
+          Expanded(
+            flex: 2,
+            child: PixelTile(
+              label: treeQuery.isEmpty ? '? search' : '? $treeQuery',
+              selected: treeQuery.isNotEmpty,
+              onTap: () async {
+                final q = await askText(context, 'Search sessions', hint: 'title or path', initial: treeQuery);
+                if (q != null && mounted) setState(() => treeQuery = q.trim());
+              },
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: PixelTile(label: '* only', selected: runOnly, onTap: () => setState(() => runOnly = !runOnly)),
+          ),
+          if (treeMode == 'compact') ...[
+            const SizedBox(width: 4),
+            Expanded(
+              child: PixelTile(
+                label: projects.list.every((p) => p['open'] != true) ? 'OPEN' : 'FOLD',
+                onTap: () => projects.setAllOpen(projects.list.every((p) => p['open'] != true)),
+              ),
+            ),
+          ],
+        ],
+      ),
+    ],
+  ];
+
+  /// Una línea: ● título  2h
+  Widget _compactRow(Map<String, dynamic> s, int depth) {
+    final run = s['running'] == true;
+    return Padding(
+      padding: EdgeInsets.only(top: 2, left: Px.unit * 3 * depth),
+      child: PixelTile(
+        pulse: run,
+        match: treeQuery,
+        label: '${run ? '●' : '○'} ${s['title'] ?? '(sin título)'}  ${_ago(s['updated'])}',
+        onTap: () => set({'session': s['id'], 'cwd': s['cwd']}),
+        onMenu: () => _sessionMenu(s),
+        onLongPress: () => _sessionMenu(s),
+      ),
+    );
+  }
+
+  bool _projectHas(Map<String, dynamic> p, Map<String, Map<String, dynamic>> byId) =>
+      projects.idsOf(p).any((id) => byId[id] != null && _matchSession(byId[id]!)) ||
+      projects.children(p['id'] as String).any((c) => _projectHas(c, byId));
+
+  List<Widget> _compactTree(Map<String, dynamic> p, Map<String, Map<String, dynamic>> byId, int depth) {
+    if (!_projectHas(p, byId)) return const [];
+    final filtering = treeQuery.isNotEmpty || runOnly;
+    final open = filtering || p['open'] == true;
+    return [
+      Padding(
+        padding: EdgeInsets.only(top: 2, left: Px.unit * 3 * depth),
+        child: PixelTile(
+          label: '${open ? 'v' : '>'} ${p['name']} (${projects.totalIn(p)})',
+          onTap: () => projects.toggle(p['id'] as String),
+          onLongPress: () => _projectMenu(p),
+          onMenu: () => _projectMenu(p),
+        ),
+      ),
+      if (open) ...[
+        for (final id in projects.idsOf(p))
+          if (byId[id] != null && _matchSession(byId[id]!)) _compactRow(byId[id]!, depth + 1),
+        for (final c in projects.children(p['id'] as String)) ..._compactTree(c, byId, depth + 1),
+      ],
+    ];
+  }
+
+  List<Widget> _compactView(Map<String, Map<String, dynamic>> byId) => [
+    for (final p in projects.children(null)) ..._compactTree(p, byId, 0),
+    for (final s in _loose())
+      if (_matchSession(s)) _compactRow(s, 0),
+  ];
+
+  /// Board: franja de las que corren, chips de proyecto como filtro y el resto por actividad.
+  List<Widget> _boardView(Map<String, Map<String, dynamic>> byId) {
+    String tag(String id) => projects.of(id) == null ? 'loose' : projects.pathOf(projects.of(id)!);
+    final chips = ['loose', for (final p in projects.list) projects.pathOf(p)];
+    bool ok(Map<String, dynamic> s) {
+      if (!_matchSession(s)) return false;
+      if (boardTags.isEmpty) return true;
+      final t = tag(s['id'] as String);
+      return boardTags.any((c) => t == c || t.startsWith('$c/'));
+    }
+
+    final all = [
+      for (final s in bridge.sessions)
+        if (ok(s)) s,
+    ]..sort((a, b) => ((b['updated'] as int?) ?? 0).compareTo((a['updated'] as int?) ?? 0));
+    final running = [
+      for (final s in all)
+        if (s['running'] == true) s,
+    ];
+    final now = DateTime.now();
+    String group(Map<String, dynamic> s) {
+      final u = s['updated'];
+      if (u is! int) return 'Older';
+      final d = now.difference(DateTime.fromMillisecondsSinceEpoch(u)).inDays;
+      return d < 1 ? 'Today' : (d < 7 ? 'This week' : 'Older');
+    }
+
+    Widget card(Map<String, dynamic> s) => Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: PixelTile(
+        maxLines: 2,
+        pulse: s['running'] == true,
+        match: treeQuery,
+        label: '${s['title'] ?? '(sin título)'}\n${tag(s['id'] as String)} · ${_ago(s['updated'])}',
+        onTap: () => set({'session': s['id'], 'cwd': s['cwd']}),
+        onMenu: () => _sessionMenu(s),
+        onLongPress: () => _sessionMenu(s),
+      ),
+    );
+
+    return [
+      const SizedBox(height: 4),
+      Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        children: [
+          for (final c in chips)
+            PixelTile(
+              label: c,
+              selected: boardTags.contains(c),
+              onTap: () => setState(() => boardTags.contains(c) ? boardTags.remove(c) : boardTags.add(c)),
+            ),
+        ],
+      ),
+      if (running.isNotEmpty) ...[
+        const SizedBox(height: 6),
+        _hint('RUNNING NOW'),
+        SizedBox(
+          height: 64,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (final s in running)
+                SizedBox(
+                  width: 180,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 4, top: 4),
+                    child: PixelTile(
+                      maxLines: 2,
+                      pulse: true,
+                      label: '${s['title'] ?? '(sin título)'}\n${tag(s['id'] as String)}',
+                      onTap: () => set({'session': s['id'], 'cwd': s['cwd']}),
+                      onMenu: () => _sessionMenu(s),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+      for (final g in ['Today', 'This week', 'Older'])
+        if (all.any((s) => group(s) == g)) ...[
+          const SizedBox(height: 6),
+          _hint(g.toUpperCase()),
+          for (final s in all)
+            if (group(s) == g) card(s),
+        ],
+    ];
+  }
+
   Widget _sessions() {
     final byId = {for (final s in bridge.sessions) s['id'] as String: s};
     final loose = _loose();
@@ -1180,6 +1396,8 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
           PixelTile(label: '+ NUEVO PROYECTO', onTap: () => _newProject(const [])),
           const SizedBox(height: 4),
           PixelTile(label: 'INSTALACIÓN Y LOGIN', onTap: () => setState(() => showSteps = true)),
+          const SizedBox(height: 4),
+          ..._treeBar(),
           // mientras se arrastra una sesión de un proyecto: soltarla acá la saca
           if (dragId != null && projects.of(dragId!) != null)
             DragTarget<String>(
@@ -1189,8 +1407,13 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                 child: PixelTile(selected: over.isNotEmpty, label: 'Soltar acá: sacar del proyecto'),
               ),
             ),
-          for (final p in projects.children(null)) ..._projectTree(p, byId, 1, () => i++),
-          for (final s in loose) _sessionRow(s, i++),
+          if (treeMode == 'classic') ...[
+            for (final p in projects.children(null)) ..._projectTree(p, byId, 1, () => i++),
+            for (final s in loose) _sessionRow(s, i++),
+          ] else if (treeMode == 'compact')
+            ..._compactView(byId)
+          else
+            ..._boardView(byId),
           const SizedBox(height: 8),
           if (bridge.status != null) ToastTile(bridge.status!),
           _hint(

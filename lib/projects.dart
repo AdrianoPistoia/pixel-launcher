@@ -209,6 +209,14 @@ class SessionProjects extends ChangeNotifier {
     _save();
   }
 
+  /// Abre o pliega todos los proyectos de una.
+  void setAllOpen(bool open) {
+    for (final p in list) {
+      p['open'] = open;
+    }
+    _save();
+  }
+
   void toggle(String project) {
     final p = byId(project);
     if (p == null) return;

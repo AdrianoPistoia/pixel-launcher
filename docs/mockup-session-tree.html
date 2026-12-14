@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Session tree layouts</title>
+<style>
+  :root { --bg:#14101e; --fg:#e8d9a8; --accent:#7bd389; --dim:#6b5e7a; --dimText:#9c90ac; --warn:#ffd84d; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:18px/1.2 "VT323", ui-monospace, monospace; padding:12px; }
+  h1 { font-size:22px; margin:0 0 6px; color:var(--accent); font-weight:normal; }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+  button { background:var(--bg); color:var(--fg); border:2px solid var(--dim); font:inherit; padding:4px 10px; cursor:pointer; }
+  button.on { background:var(--fg); color:var(--bg); border-color:var(--fg); }
+  .desc { color:var(--dimText); font-size:16px; margin:0 0 10px; max-width:760px; }
+  .phone { width:360px; max-width:100%; height:640px; border:2px solid var(--dim); padding:8px; overflow:auto; position:relative; }
+  .wide { width:760px; }
+  .tile { border:2px solid var(--fg); padding:5px 9px; margin-top:5px; cursor:pointer; background:var(--bg); display:block; width:100%; text-align:left; color:var(--fg); font:inherit; }
+  .tile small { display:block; color:var(--dimText); font-size:15px; }
+  .tile.sel, .tile:hover { background:var(--fg); color:var(--bg); } .tile.sel small, .tile:hover small { color:var(--bg); }
+  .tile.dimmed { border-color:var(--dim); }
+  .run { color:var(--accent); } .tile:hover .run, .tile.sel .run { color:var(--bg); }
+  .folder { border-color:var(--warn); color:var(--warn); }
+  .folder:hover, .folder.sel { background:var(--warn); color:var(--bg); }
+  .one { padding:2px 8px; margin-top:3px; display:flex; gap:8px; align-items:baseline; }
+  .one .t { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .one .m { color:var(--dimText); font-size:15px; } .one:hover .m { color:var(--bg); }
+  input.search { width:100%; background:var(--bg); color:var(--fg); border:2px solid var(--accent); font:inherit; padding:4px 8px; }
+  .bar { display:flex; gap:6px; margin-bottom:4px; flex-wrap:wrap; }
+  .crumb { color:var(--accent); margin:2px 0 6px; font-size:19px; }
+  .crumb span { cursor:pointer; text-decoration:underline; }
+  .cols { display:flex; gap:8px; height:100%; }
+  .col { flex:1; min-width:0; overflow:auto; border-right:2px dashed var(--dim); padding-right:8px; }
+  .col:last-child { border:0; flex:1.4; }
+  .col h3 { margin:0 0 4px; font-size:16px; color:var(--dimText); font-weight:normal; }
+  .msg { border-left:3px solid var(--dim); padding:2px 8px; margin:6px 0; font-size:17px; }
+  .msg.u { border-color:var(--accent); }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+  .chip { border:2px solid var(--dim); padding:1px 8px; cursor:pointer; font-size:16px; }
+  .chip.on { background:var(--accent); color:var(--bg); border-color:var(--accent); }
+  .strip { display:flex; gap:6px; overflow-x:auto; padding-bottom:6px; border-bottom:2px dashed var(--dim); margin-bottom:8px; }
+  .strip .tile { width:140px; flex:none; margin:0; }
+  .grp { color:var(--dimText); font-size:15px; margin:10px 0 0; }
+  .hint { color:var(--dimText); font-size:15px; margin-top:8px; }
+  .lane { display:flex; gap:4px; align-items:stretch; }
+  .lane i { width:10px; flex:none; border-left:2px solid var(--dim); }
+</style>
+</head>
+<body>
+<h1>Session tree: layout options</h1>
+<div class="tabs" id="tabs"></div>
+<p class="desc" id="desc"></p>
+<div id="stage"></div>
+
+<script>
+// shared demo data: projects (nested) + sessions
+const P = {
+  id:'root', kids:[
+    { id:'launcher', name:'launcher', kids:[{ id:'ui', name:'ui', kids:[], s:['s1','s2'] }], s:['s3'] },
+    { id:'acc', name:'ACC-site', kids:[], s:['s4','s5'] },
+  ], s:[] };
+const S = {
+  s1:{t:'Rework session tree UX', cwd:'/root/launcher', run:true,  ago:'now', msgs:['User: the tree bothers me','Claude: exploring terminal.dart']},
+  s2:{t:'Seesaw drag animation',   cwd:'/root/launcher', run:false, ago:'2h',  msgs:['User: rows tilt on drag','Claude: added wiggle controller']},
+  s3:{t:'Gamepad focus bug',       cwd:'/root/launcher', run:false, ago:'1d',  msgs:['User: focus lost on tab change','Claude: moved to HardwareKeyboard']},
+  s4:{t:'Landing hero copy',       cwd:'/root/ACC-site', run:true,  ago:'now', msgs:['User: shorten the hero','Claude: three variants drafted']},
+  s5:{t:'Deploy to hosting',       cwd:'/root/ACC-site', run:false, ago:'3d',  msgs:['User: deploy failing','Claude: fixed base path']},
+  s6:{t:'Kokoro NPU benchmark',    cwd:'/root/kokoro-npu', run:false, ago:'5d', msgs:['User: compare RTF','Claude: 0.21 on NPU']},
+  s7:{t:'Translate README',        cwd:'/root/traducciones', run:false, ago:'1w', msgs:['User: es to en','Claude: done']},
+};
+const loose = ['s6','s7'];
+const allIds = () => Object.keys(S);
+const projOf = id => { let r=null; (function w(p,path){ for(const k of p.kids){ if(k.s.includes(id)) r=[...path,k]; w(k,[...path,k]); } })(P,[]); return r; };
+const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const count = p => p.s.length + p.kids.reduce((n,k)=>n+count(k),0);
+const sessTile = s => `<button class="tile"><span class="${S[s].run?'run':''}">${S[s].run?'* ':''}${esc(S[s].t)}</span><small>${S[s].cwd}</small></button>`;
+
+const views = {};
+let cur = 'current';
+
+/* 0. CURRENT --------------------------------------------------------- */
+views.current = { name:'0 Current', wide:false,
+  desc:'Baseline: flat vertical list, folder rows indented 22px per level, two-line session tiles, long-press drag, "..." button per row.',
+  render(el){
+    const open = this.open ||= {launcher:true, ui:true, acc:true};
+    const row = (p,d) => `<div style="margin-left:${d*22}px"><button class="tile folder" data-t="${p.id}">▪ ${p.name} (${count(p)}) ${open[p.id]?'v':'>'}</button></div>` +
+      (open[p.id] ? p.s.map(s=>`<div style="margin-left:${(d+1)*22}px">${sessTile(s)}</div>`).join('') + p.kids.map(k=>row(k,d+1)).join('') : '');
+    el.innerHTML = `<div class="phone">${P.kids.map(k=>row(k,0)).join('')}${loose.map(sessTile).join('')}</div>`;
+    el.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{open[b.dataset.t]=!open[b.dataset.t]; this.render(el);});
+  }};
+
+/* 1. COMPACT TREE ---------------------------------------------------- */
+views.compact = { name:'1 Compact tree', wide:false,
+  desc:'Close to today. One-line rows (status dot, title, age), tree guide lines, live search, "running only" toggle, fold-all. D-pad right/left unfolds/folds, up/down moves. Roughly 3x more sessions per screen.',
+  render(el){
+    const st = this.st ||= {open:{launcher:true,ui:true,acc:true}, q:'', runOnly:false, sel:null};
+    const match = s => (!st.q || (S[s].t+S[s].cwd).toLowerCase().includes(st.q.toLowerCase())) && (!st.runOnly || S[s].run);
+    const has = p => p.s.some(match) || p.kids.some(has);
+    const line = s => `<button class="tile one ${st.sel===s?'sel':''}" data-s="${s}"><span class="${S[s].run?'run':''}">${S[s].run?'●':'○'}</span><span class="t">${esc(S[s].t)}</span><span class="m">${S[s].ago}</span></button>`;
+    const node = (p,d) => !has(p)?'':`<div class="lane">${'<i></i>'.repeat(d)}<div style="flex:1"><button class="tile one folder" data-t="${p.id}"><span>${st.open[p.id]?'▾':'▸'}</span><span class="t">${p.name}</span><span class="m">${count(p)}</span></button></div></div>` +
+      (st.open[p.id]||st.q ? [...p.s.filter(match).map(s=>`<div class="lane">${'<i></i>'.repeat(d+1)}<div style="flex:1">${line(s)}</div></div>`), ...p.kids.map(k=>node(k,d+1))].join('') : '');
+    el.innerHTML = `<div class="phone">
+      <input class="search" placeholder="search title or path…" value="${esc(st.q)}" id="q">
+      <div class="bar" style="margin-top:6px"><button id="ra">fold all</button><button id="ea">unfold all</button><button id="ro" class="${st.runOnly?'on':''}">running only</button></div>
+      ${P.kids.map(k=>node(k,0)).join('')}${loose.filter(match).map(line).join('')}
+      <div class="hint">right/left = unfold/fold · up/down = move · A = open</div></div>`;
+    const q=el.querySelector('#q'); q.oninput=()=>{st.q=q.value; this.render(el); const n=el.querySelector('#q'); n.focus(); n.setSelectionRange(99,99);};
+    el.querySelector('#ra').onclick=()=>{for(const k in st.open)st.open[k]=false; this.render(el);};
+    el.querySelector('#ea').onclick=()=>{['launcher','ui','acc'].forEach(k=>st.open[k]=true); this.render(el);};
+    el.querySelector('#ro').onclick=()=>{st.runOnly=!st.runOnly; this.render(el);};
+    el.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{st.open[b.dataset.t]=!st.open[b.dataset.t]; this.render(el);});
+    el.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{st.sel=b.dataset.s; this.render(el);});
+  }};
+
+/* 2. BREADCRUMB DRILL-DOWN ------------------------------------------ */
+views.drill = { name:'2 Drill-down', wide:false,
+  desc:'Medium distance. Only one level is visible at a time, so nothing is ever indented. A path bar on top (each segment clickable); B/back goes up. Folders first, then sessions, with the running ones pinned on top.',
+  render(el){
+    const path = this.path ||= [];
+    const node = path.reduce((p,id)=>p.kids.find(k=>k.id===id), P);
+    const crumbs = [`<span data-i="-1">home</span>`, ...path.map((id,i)=>`<span data-i="${i}">${id}</span>`)].join(' / ');
+    const sess = (path.length? node.s : loose).slice().sort((a,b)=>S[b].run-S[a].run);
+    el.innerHTML = `<div class="phone"><div class="crumb">${crumbs}</div>
+      ${path.length?`<button class="tile dimmed" id="up">.. up one level</button>`:''}
+      ${node.kids.map(k=>`<button class="tile folder" data-k="${k.id}">▪ ${k.name}  <small>${count(k)} sessions · ${k.kids.length} subfolders</small></button>`).join('')}
+      ${sess.map(sessTile).join('')}
+      <div class="hint">tap folder = enter · B = up · long-press = move here</div></div>`;
+    el.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{path.push(b.dataset.k); this.render(el);});
+    el.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{path.length=+b.dataset.i+1; this.render(el);});
+    const up=el.querySelector('#up'); if(up) up.onclick=()=>{path.pop(); this.render(el);};
+  }};
+
+/* 3. MILLER COLUMNS -------------------------------------------------- */
+views.columns = { name:'3 Columns', wide:true,
+  desc:'Far from today. File-manager style panes: folders, then sessions of the selected folder, then a live preview of the selected session (last messages + open button). Natural for D-pad: left/right changes pane, up/down moves inside it.',
+  render(el){
+    const st = this.st ||= {f:'launcher', s:'s1'};
+    const find = (p,id)=>{ if(p.id===id) return p; for(const k of p.kids){const r=find(k,id); if(r) return r;} };
+    const flat = (p,d=0)=>[[p,d], ...p.kids.flatMap(k=>flat(k,d+1))];
+    const folders = P.kids.flatMap(k=>flat(k));
+    const fo = st.f==='_loose' ? {s:loose} : find(P,st.f);
+    el.innerHTML = `<div class="phone wide"><div class="cols">
+      <div class="col"><h3>PROJECTS</h3>${folders.map(([p,d])=>`<button class="tile one folder ${st.f===p.id?'sel':''}" style="margin-left:${d*12}px;width:calc(100% - ${d*12}px)" data-f="${p.id}"><span class="t">${p.name}</span><span class="m">${count(p)}</span></button>`).join('')}
+        <button class="tile one ${st.f==='_loose'?'sel':''}" data-f="_loose"><span class="t">(no project)</span><span class="m">${loose.length}</span></button></div>
+      <div class="col"><h3>SESSIONS</h3>${fo.s.map(s=>`<button class="tile one ${st.s===s?'sel':''}" data-s="${s}"><span class="${S[s].run?'run':''}">${S[s].run?'●':'○'}</span><span class="t">${esc(S[s].t)}</span><span class="m">${S[s].ago}</span></button>`).join('')||'<small>empty</small>'}</div>
+      <div class="col"><h3>PREVIEW</h3>${S[st.s]&&fo.s.includes(st.s)?`<b>${esc(S[st.s].t)}</b><div class="hint">${S[st.s].cwd} · ${S[st.s].ago}</div>${S[st.s].msgs.map((m,i)=>`<div class="msg ${i%2?'':'u'}">${esc(m)}</div>`).join('')}<button class="tile" style="text-align:center">OPEN</button>`:'<small>select a session</small>'}</div>
+    </div></div>`;
+    el.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{st.f=b.dataset.f; st.s=null; this.render(el);});
+    el.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{st.s=b.dataset.s; this.render(el);});
+  }};
+
+/* 4. RECENT-FIRST BOARD --------------------------------------------- */
+views.board = { name:'4 Recent board', wide:false,
+  desc:'Farthest. Hierarchy stops being the main axis: a "running now" strip on top, project chips act as filters (multi-select), and everything else is one list grouped by recency. Folders become tags; moving a session is just re-tagging.',
+  render(el){
+    const st = this.st ||= {f:new Set()};
+    const tag = s => (projOf(s)||[{name:'loose'}]).map(p=>p.name).join('/');
+    const chips = ['launcher','ui','ACC-site','loose'];
+    const ok = s => !st.f.size || [...st.f].some(f=>tag(s).split('/').includes(f));
+    const groups = [['Today',['s1','s4','s2']],['This week',['s3','s5','s6']],['Older',['s7']]];
+    el.innerHTML = `<div class="phone">
+      <div class="chips">${chips.map(c=>`<span class="chip ${st.f.has(c)?'on':''}" data-c="${c}">${c}</span>`).join('')}</div>
+      <div class="hint" style="margin:0 0 4px">RUNNING NOW</div>
+      <div class="strip">${allIds().filter(s=>S[s].run&&ok(s)).map(s=>`<button class="tile"><span class="run">● ${esc(S[s].t)}</span><small>${tag(s)}</small></button>`).join('')||'<small>none</small>'}</div>
+      ${groups.map(([g,ids])=>{const l=ids.filter(ok); return l.length?`<div class="grp">${g}</div>`+l.map(s=>`<button class="tile"><span class="${S[s].run?'run':''}">${esc(S[s].t)}</span><small>${tag(s)} · ${S[s].ago}</small></button>`).join(''):''}).join('')}
+      <div class="hint">chips = filters · long-press session = edit tags</div></div>`;
+    el.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{const c=b.dataset.c; st.f.has(c)?st.f.delete(c):st.f.add(c); this.render(el);});
+  }};
+
+const tabs = document.getElementById('tabs'), stage = document.getElementById('stage'), desc = document.getElementById('desc');
+function show(k){
+  cur = k;
+  tabs.innerHTML = Object.entries(views).map(([id,v])=>`<button class="${id===k?'on':''}" data-v="${id}">${v.name}</button>`).join('');
+  tabs.querySelectorAll('button').forEach(b=>b.onclick=()=>show(b.dataset.v));
+  desc.textContent = views[k].desc;
+  views[k].render(stage);
+}
+show('current');
+</script>
+</body>
+</html>
