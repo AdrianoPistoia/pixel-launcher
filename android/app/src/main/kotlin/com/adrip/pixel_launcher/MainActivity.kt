@@ -87,13 +87,6 @@ class MainActivity : FlutterActivity() {
     private var sttPerm: (() -> Unit)? = null
     private var sttDenied: (() -> Unit)? = null
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != 77) return
-        val ok = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
-        (if (ok) sttPerm else sttDenied)?.invoke(); sttPerm = null; sttDenied = null
-    }
-
     private fun await(result: MethodChannel.Result) {
         pending?.success(null)
         pending = result
@@ -527,6 +520,11 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 77) { // micrófono (voz a texto)
+            val ok = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+            (if (ok) sttPerm else sttDenied)?.invoke(); sttPerm = null; sttDenied = null
+            return
+        }
         if (requestCode != NOTIF_PERMISSION) return
         pending?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         pending = null
