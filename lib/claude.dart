@@ -128,6 +128,12 @@ class Bridge extends ChangeNotifier {
         notifyListeners();
       }
     });
+    _allowPrefs.getBool('skip_default').then((v) {
+      if (v != null) {
+        skipDefault = v;
+        notifyListeners();
+      }
+    });
     // con un turno en curso, servicio en primer plano: si Android mata al launcher, el MCP (permisos) muere
     var alive = false;
     addListener(() {
@@ -146,6 +152,20 @@ class Bridge extends ChangeNotifier {
   /// automático está activo) y mientras tanto se pueden quitar.
   final queue = <String, List<QueuedMsg>>{};
   bool autoSendQueue = true; // ajuste global (engranaje de TERMINAL)
+
+  /// Ajuste global (SYS): las sesiones nuevas arrancan con "sin permisos" (`--dangerously-skip-permissions`) tildado.
+  bool skipDefault = false;
+
+  /// Sesiones que corren (o van a correr) con `--dangerously-skip-permissions`. Las ya registradas se leen de la
+  /// lista de sesiones; las nuevas, que todavía no mandaron nada, viven solo acá y viajan con el primer `send`.
+  final skipPerms = <String, bool>{};
+  bool skipOf(String id) => skipPerms[id] ?? false;
+
+  /// Borrador del mensaje por sesión: lo que había escrito si se cerró la caja sin enviar.
+  final textDrafts = <String, String>{};
+
+  /// Pedidos de permiso que se minimizaron (se tocó afuera del diálogo): siguen esperando, a la vista como aviso.
+  final pendingApprovals = <PendingApproval>[];
   bool _queueHold = false; // mirando la cola: no sale nada hasta cerrarla
   bool get queueHold => _queueHold;
   set queueHold(bool v) {
@@ -231,6 +251,9 @@ class Bridge extends ChangeNotifier {
     switch (m['op']) {
       case 'sessions':
         sessions = List<Map<String, dynamic>>.from(m['list'] as List);
+        for (final s in sessions) {
+          if (s['skip'] is bool) skipPerms['${s['id']}'] = s['skip'] as bool;
+        }
       case 'event':
         final ev = m['event'] as Map<String, dynamic>;
         if (ev['type'] == 'stream_event') {
@@ -356,6 +379,32 @@ class Bridge extends ChangeNotifier {
     send(id, m.cwd, m.text, files: m.files, voice: m.voice);
   }
 
+  void setPending(PendingApproval p, bool on) {
+    on ? pendingApprovals.add(p) : pendingApprovals.remove(p);
+    notifyListeners();
+  }
+
+  Future<void> setSkipDefault(bool v) async {
+    skipDefault = v;
+    notifyListeners();
+    await _allowPrefs.setBool('skip_default', v);
+  }
+
+  /// Prende o apaga "sin permisos" en una sesión. Si ya tiene agente corriendo, el engine lo reinicia
+  /// (con --resume, sin perder la conversación); un turno en curso se corta.
+  void setSkip(String id, bool v) {
+    if (skipOf(id) == v) return;
+    skipPerms[id] = v;
+    final restarts = busy.contains(id);
+    if (restarts) {
+      busy.remove(id);
+      live.remove(id);
+    }
+    _send({'op': 'skip', 'id': id, 'skip': v});
+    say(v ? 'Agente reiniciado SIN permisos.' : 'Agente reiniciado con permisos.');
+    notifyListeners();
+  }
+
   Future<void> setAutoSendQueue(bool v) async {
     autoSendQueue = v;
     notifyListeners();
@@ -425,6 +474,7 @@ class Bridge extends ChangeNotifier {
       'id': id,
       'cwd': cwd,
       'text': text,
+      if (skipPerms.containsKey(id)) 'skip': skipPerms[id],
       if (voice) 'voice': true, // el puente agrega la consigna de respuestas cortas
       if (files.isNotEmpty)
         'files': [
@@ -1080,11 +1130,45 @@ Future<String> _approve(Map args, Uri from) async {
   final auto = tabStore.tabs.any((t) => t['session'] == id && t['auto'] == true);
   if (bareTool(tool) == 'ExitPlanMode') return _approvePlan(input, auto);
   var ok = auto || ask == Ask.allow;
-  final ctx = navigatorKey.currentContext;
-  if (!ok && ctx != null && ctx.mounted) {
-    final answer = await showPixelDialog<Object>(
+  if (!ok && navigatorKey.currentContext != null) {
+    final title = ask == Ask.askTurn ? '¿Permitir? (vale por este turno)' : '¿Permitir?';
+    Object? answer;
+    // Tocar afuera (o atrás) no rechaza: minimiza el pedido a un aviso y Claude sigue esperando la respuesta.
+    // Solo PERMITIR / DENEGAR deciden. Tocar el aviso vuelve a abrir el diálogo.
+    while (answer == null) {
+      final ctx = navigatorKey.currentContext;
+      if (ctx == null || !ctx.mounted) break;
+      answer = await _askPermission(ctx, title, tool, input);
+      if (answer != null) break;
+      final p = PendingApproval('${bareTool(tool)} espera permiso: tocá para responder', Completer<void>());
+      bridge.setPending(p, true);
+      await p.reopen.future;
+      bridge.setPending(p, false);
+    }
+    if (answer == 'always') {
+      alwaysAllowed.add(tool);
+      _allowPrefs.setStringList('always_allowed', alwaysAllowed.toList());
+    }
+    ok = answer == true || answer == 'always';
+    if (ok && ask == Ask.askTurn && id != null) bridge.approvedTurn.add(id);
+  }
+  return jsonEncode(
+    ok ? {'behavior': 'allow', 'updatedInput': input} : {'behavior': 'deny', 'message': 'El usuario no lo permitió.'},
+  );
+}
+
+/// Un pedido de permiso minimizado: [reopen] se completa cuando el usuario toca el aviso.
+class PendingApproval {
+  PendingApproval(this.label, this.reopen);
+  final String label;
+  final Completer<void> reopen;
+}
+
+/// Diálogo de permiso. Devuelve true / 'always' / false, o null si se cerró tocando afuera.
+Future<Object?> _askPermission(BuildContext ctx, String title, String tool, Map input) =>
+    showPixelDialog<Object>(
       ctx,
-      ask == Ask.askTurn ? '¿Permitir? (vale por este turno)' : '¿Permitir?',
+      title,
       (c) => Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1102,14 +1186,3 @@ Future<String> _approve(Map args, Uri from) async {
         ],
       ),
     );
-    if (answer == 'always') {
-      alwaysAllowed.add(tool);
-      _allowPrefs.setStringList('always_allowed', alwaysAllowed.toList());
-    }
-    ok = answer == true || answer == 'always';
-    if (ok && ask == Ask.askTurn && id != null) bridge.approvedTurn.add(id);
-  }
-  return jsonEncode(
-    ok ? {'behavior': 'allow', 'updatedInput': input} : {'behavior': 'deny', 'message': 'El usuario no lo permitió.'},
-  );
-}

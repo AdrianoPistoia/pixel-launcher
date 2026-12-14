@@ -191,6 +191,16 @@ class SystemPage extends StatelessWidget {
         const SizedBox(height: 4),
         PixelTile(label: 'Abrir archivos con…', onTap: () => showFileKindSettings(context)),
         const SizedBox(height: 4),
+        ListenableBuilder(
+          listenable: bridge,
+          builder: (context, _) => PixelTile(
+            label: 'Sesiones nuevas sin permisos: ${bridge.skipDefault ? 'SÍ' : 'NO'}',
+            selected: bridge.skipDefault,
+            maxLines: null,
+            onTap: () => bridge.setSkipDefault(!bridge.skipDefault),
+          ),
+        ),
+        const SizedBox(height: 4),
         PixelTile(label: 'Copiar datos de uso', onTap: copyUsage),
         const SizedBox(height: 4),
         PixelTile(

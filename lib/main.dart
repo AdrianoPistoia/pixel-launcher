@@ -210,6 +210,36 @@ class _ShellState extends State<Shell> {
                 ),
               ),
             ),
+            // pedidos de permiso minimizados: se ven desde cualquier pestaña; tocarlos reabre el diálogo
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 72,
+              child: SafeArea(
+                child: ListenableBuilder(
+                  listenable: bridge,
+                  builder: (_, _) => Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final p in bridge.pendingApprovals.toList())
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: PixelTile(
+                            label: p.label,
+                            selected: true,
+                            pulse: true,
+                            maxLines: 2,
+                            onTap: () {
+                              if (!p.reopen.isCompleted) p.reopen.complete();
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       ),

@@ -27,6 +27,17 @@ El repo de verdad es GitHub (`AdrianoPistoia/pixel-launcher`, rama `main`); la P
 - Trabajo largo o en paralelo con el otro lado: rama propia (`pc/<tema>` o `cel/<tema>`) y merge a `main` cuando esté listo.
 - Commits viejos de `launcher.bundle` (`98ccdaf`, `2656fe4`, …) eran fotos de prueba: todo su contenido ya está en `main`. Ignoralos.
 
+## Capas del Sandbox (consolidación 2026-12-14)
+
+Contrato completo: `/sdcard/Documents/sandbox/CONTRACT.md`. Esta app es la capa 3.
+
+- Runtime vs Sandbox: `/data/local/tmp/pixel` (bin, lib, git, home, root, build) es runtime: permite exec, se reconstruye y se pierde en un wipe. `/sdcard/Documents/sandbox` (keys, claude, mcp, tools, scripts, sessions-archive, status) es la fuente persistente.
+- Nada de exec ni symlinks ni hard links en `/sdcard` (FUSE, noexec): los scripts del sandbox se corren con `sh script`, nunca directo. El shell uid 2000 lee `/sdcard` solo como datos.
+- Copiar, nunca mover; no tocar `/data/data/com.termux` ni borrar `/sdcard/Documents/root-mudanza` (lo borra solo el usuario).
+- Firma: el APK instalado está firmado con la debug keystore de `sandbox/keys/debug.keystore` (SHA-256 `4aa3bca5…5b88aa`, alias `androiddebugkey`, pass `android`). Todo build debe usar esa clave, si no la actualización obliga a desinstalar y se pierden los datos de la app.
+- Build: solo con el `build-launcher.sh` de la capa 4 (`sandbox/scripts/`, se corre con `sh`), que entra al Ubuntu proot (`pixel/build/run.sh`). Mientras ese script no exista, no inventar otro camino de build.
+- Rutas que el código asume (constantes): `pixelRoot=/data/local/tmp/pixel` (`lib/install.dart`), HOME de Claude `pixel/home`, proyectos `pixel/root` (`realCwd` mapea `/root/...` → `pixel/root/...`), sesiones en `pixel/home/.claude/projects`, registro en `pixel/home/.pixel/sessions.json`. Si la consolidación mueve algo de esto, cambiar la constante, no parchear en cada uso.
+
 ## Tools and skills index (one line each; details load on demand)
 
 - `flutter-verify` skill: how to run analyze, tests and the APK build (flutter lives in the Ubuntu proot, not on the Android PATH).

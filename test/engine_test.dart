@@ -55,4 +55,12 @@ void main() {
     final d = sessionArgs(id: 'X', resume: false, mcpJson: '{}', plugin: false);
     expect(d[d.indexOf('--append-system-prompt') + 1], stylePrompt('es'));
   });
+
+  test('sessionArgs: --dangerously-skip-permissions solo si la sesión es "sin permisos"; lo negado sigue negado', () {
+    final off = sessionArgs(id: 'X', resume: false, mcpJson: '{}', plugin: false);
+    expect(off, isNot(contains('--dangerously-skip-permissions')));
+    final on = sessionArgs(id: 'X', resume: true, mcpJson: '{}', plugin: false, skip: true);
+    expect(on, contains('--dangerously-skip-permissions'));
+    expect(on, containsAll(deniedTools));
+  });
 }

@@ -764,9 +764,23 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
 
   /// Mensaje para Claude: caja grande de varias líneas, con ADJUNTAR (archivos, fotos, capturas, PDFs).
   /// Los adjuntos quedan en `bridge.drafts[id]`. Devuelve el texto, o null si se cancela.
-  Future<String?> _compose(String id) {
-    final input = TextEditingController();
+  Future<String?> _compose(String id) async {
+    final input = TextEditingController(text: bridge.textDrafts[id] ?? '');
     final files = bridge.drafts[id] ??= [];
+    final sent = await _composeDialog(id, input, files);
+    // tocar afuera o volver no pierde lo escrito: queda de borrador para la próxima vez
+    if (sent == null) {
+      input.text.trim().isEmpty ? bridge.textDrafts.remove(id) : bridge.textDrafts[id] = input.text;
+    } else {
+      bridge.textDrafts.remove(id);
+    }
+    // el TextField sigue en el árbol mientras el diálogo hace su animación de salida: liberar el
+    // controlador acá mismo rompe asserts del framework. Se libera cuando ya terminó.
+    Future<void>.delayed(const Duration(seconds: 1), input.dispose);
+    return sent;
+  }
+
+  Future<String?> _composeDialog(String id, TextEditingController input, List<Attachment> files) {
     return showPixelDialog<String>(
       context,
       'Mensaje para Claude',
@@ -831,9 +845,41 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
   static String _size(int b) => b >= 1 << 20 ? '${(b / (1 << 20)).toStringAsFixed(1)} MB' : '${(b / 1024).ceil()} KB';
 
   Future<void> _newSession({String? project}) async {
-    final cwd = (await askText(context, 'Carpeta de la sesión', initial: '/root'))?.trim();
-    if (cwd == null || cwd.isEmpty) return;
+    final input = TextEditingController(text: '/root');
+    var skip = bridge.skipDefault; // pretildado si SYS lo dice
+    final ok = await showPixelDialog<bool>(
+      context,
+      'Carpeta de la sesión',
+      (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: input,
+              autofocus: true,
+              style: Px.text,
+              decoration: Px.input('/root'),
+              onSubmitted: (_) => Navigator.pop(ctx, true),
+            ),
+            const SizedBox(height: 8),
+            PixelTile(
+              label: skip ? '[X] SIN PERMISOS (--dangerously-skip-permissions)' : '[ ] SIN PERMISOS (--dangerously-skip-permissions)',
+              selected: skip,
+              maxLines: null,
+              onTap: () => setLocal(() => skip = !skip),
+            ),
+            const SizedBox(height: 8),
+            PixelTile(label: 'OK', onTap: () => Navigator.pop(ctx, true)),
+          ],
+        ),
+      ),
+    );
+    final cwd = input.text.trim();
+    input.dispose();
+    if (ok != true || cwd.isEmpty) return;
     final id = uuid4();
+    bridge.skipPerms[id] = skip;
     if (project != null) projects.add(project, id);
     set({'session': id, 'cwd': cwd});
   }
@@ -1742,7 +1788,11 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
             PixelTile(
               autofocus: side == 0,
               // con Claude respondiendo el mensaje queda en cola y sale cuando termina el turno
-              label: bridge.busy.contains(id) ? 'ESCRIBIR (EN COLA)' : 'ESCRIBIR',
+              label: bridge.busy.contains(id)
+                  ? 'ESCRIBIR (EN COLA)'
+                  : bridge.textDrafts.containsKey(id)
+                  ? 'ESCRIBIR (BORRADOR)'
+                  : 'ESCRIBIR',
               pulse: bridge.busy.contains(id),
               onTap: () async {
                 final t = (await _compose(id))?.trim();
@@ -1952,6 +2002,15 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                   Navigator.pop(ctx);
                   _usage();
                 },
+              ),
+              // sin permisos: reinicia el agente con --dangerously-skip-permissions (o sin él); la conversación sigue
+              gap(
+                PixelTile(
+                  label: bridge.skipOf(id) ? 'SIN PERMISOS: SÍ' : 'SIN PERMISOS: NO',
+                  selected: bridge.skipOf(id),
+                  maxLines: null,
+                  onTap: () => change(() async => bridge.setSkip(id, !bridge.skipOf(id))),
+                ),
               ),
               // modo auto: el MCP permite todo sin preguntar (incluye instalar apps)
               gap(

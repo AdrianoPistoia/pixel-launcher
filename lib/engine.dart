@@ -58,12 +58,15 @@ List<String> sessionArgs({
   required String mcpJson,
   required bool plugin,
   String lang = 'es',
+  bool skip = false,
 }) => [
   '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
   '--append-system-prompt', stylePrompt(lang),
   if (plugin) ...['--plugin-dir', Engine.pluginDir],
   '--mcp-config', mcpJson, '--permission-prompt-tool', 'mcp__launcher__approve',
   '--add-dir', Engine.attachDir,
+  // la sesión se eligió "sin permisos": claude no pregunta nada (los deniedTools siguen valiendo)
+  if (skip) '--dangerously-skip-permissions',
   // sin el hook guard.js (necesitaba node): lo destructivo se niega acá y las lecturas se permiten
   '--allowedTools', 'Read', 'Glob', 'Grep', 'LS',
   '--disallowedTools', ...deniedTools,
@@ -97,6 +100,7 @@ class Engine {
   final _procs = <String, bool>{}; // id → turno en curso
   final _decoders = <String, LineDecoder>{};
   final _titling = <String>{};
+  final _dying = <String, Completer<void>>{}; // procesos a los que se les mandó kill y todavía no salieron
   bool _loaded = false;
   bool _pluginOk = false;
 
@@ -193,6 +197,7 @@ class Engine {
           'updated': s['updated'],
           'running': _procs.containsKey(s['id']),
           'renamed': s['custom'] != null,
+          'skip': s['skip'] == true,
         },
     ];
   }
@@ -275,7 +280,7 @@ class Engine {
         final evs = await _stats(days);
         return emit({'op': 'stats', 'req': m['req'], 'events': [for (final e in evs) e.toJson()]});
     }
-    if (!['open', 'send', 'stop', 'close', 'delete', 'rename'].contains(op)) return _error(null, 'op desconocida: $op');
+    if (!['open', 'send', 'stop', 'close', 'delete', 'rename', 'skip'].contains(op)) return _error(null, 'op desconocida: $op');
     if (id == null || !_uuid.hasMatch(id)) return _error(null, 'id inválido');
     final known = _sessions[id];
     switch (op) {
@@ -314,6 +319,14 @@ class Engine {
         await runShell('${f == null ? '' : 'rm -f ${sq(f)}; '}rm -rf ${sq('$attachDir/$id')}');
         _sessions.remove(id);
         await _save();
+        emit({'op': 'sessions', 'list': _list()});
+      case 'skip':
+        // sin la sesión en el registro todavía (no mandó nada): el launcher lo manda con el primer `send`
+        if (known == null) return;
+        known['skip'] = m['skip'] == true;
+        await _save();
+        // el proceso viejo tiene los permisos de antes: se mata y el próximo mensaje lo levanta con --resume
+        if (_procs.containsKey(id)) await _kill(id);
         emit({'op': 'sessions', 'list': _list()});
       case 'close':
         if (_procs.remove(id) != null) native.invokeMethod('streamKill', {'id': id}).ignore();
@@ -379,14 +392,29 @@ class Engine {
     final flat = text.replaceAll(RegExp(r'\s+'), ' ');
     final s = known ?? {'id': id, 'cwd': cwd, 'title': flat.length > 60 ? flat.substring(0, 60) : flat};
     s['updated'] = DateTime.now().millisecondsSinceEpoch;
+    // sesión nueva (o sin proceso): vale lo que eligió el launcher; si ya corre, se cambia con la op `skip`
+    if (m['skip'] is bool && !_procs.containsKey(id)) s['skip'] = m['skip'];
     _sessions[id] = s;
     await _save();
+    await _dying[id]?.future; // venía de un reinicio: que el proceso viejo termine de salir
     if (!_procs.containsKey(id) && !await _start(s)) return;
     _procs[id] = true;
     _write(id, {
       'type': 'user',
       'message': {'role': 'user', 'content': m['voice'] == true ? text + _voice : text},
     });
+  }
+
+  /// Mata el proceso de [id] y espera (hasta 3 s) a que salga, para que uno nuevo no se cruce con su `X`.
+  Future<void> _kill(String id) async {
+    final done = _dying[id] = Completer<void>();
+    native.invokeMethod('streamKill', {'id': id}).ignore();
+    await done.future.timeout(const Duration(seconds: 3), onTimeout: () {
+      if (!done.isCompleted) done.complete(); // que `_send` no se quede esperando un `X` que no llegó
+    });
+    _dying.remove(id);
+    _procs.remove(id);
+    _decoders.remove(id);
   }
 
   void _write(String id, Map msg) =>
@@ -403,7 +431,14 @@ class Engine {
         },
       },
     });
-    final args = sessionArgs(id: id, resume: await _transcript(id, cwd) != null, mcpJson: mcp, plugin: _pluginOk, lang: await loadReplyLang());
+    final args = sessionArgs(
+      id: id,
+      resume: await _transcript(id, cwd) != null,
+      mcpJson: mcp,
+      plugin: _pluginOk,
+      lang: await loadReplyLang(),
+      skip: s['skip'] == true,
+    );
     final cmd =
         'mkdir -p ${sq(cwd)} && cd ${sq(cwd)} && exec '
         '${claudeCmd(args.map(sq).join(' '))}';
@@ -428,6 +463,8 @@ class Engine {
       case 'E':
         break; // stderr de claude: sin destino por ahora
       case 'X':
+        final d = _dying[id];
+        if (d != null && !d.isCompleted) d.complete();
         _procs.remove(id);
         _decoders.remove(id);
         final s = _sessions[id];
