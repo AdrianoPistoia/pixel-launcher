@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'apps.dart';
 import 'claude.dart';
+import 'engine.dart' show sq;
 import 'gu.dart';
 import 'pad.dart';
 import 'pages.dart';
@@ -14,8 +15,20 @@ import 'ui.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  _logErrors();
   tts.init();
   runApp(const App());
+}
+
+/// Deja cada error de Flutter con su stack en /sdcard/Download/pixel-error.log (por el shell propio), para poder
+/// leerlo sin logcat. Sigue mostrando el error como siempre.
+void _logErrors() {
+  final prev = FlutterError.onError;
+  FlutterError.onError = (d) {
+    prev?.call(d);
+    final text = '=== ${DateTime.now().toIso8601String()}\n${d.exceptionAsString()}\n${d.stack}\n';
+    runShell("printf '%s' ${sq(text)} >> /sdcard/Download/pixel-error.log").ignore();
+  };
 }
 
 /// En un build y no en main: al cambiar de estilo se rearma y toma el tema nuevo.
@@ -112,10 +125,11 @@ class _ShellState extends State<Shell> {
       for (final (i, t) in tabStore.tabs.indexed)
         (
           t['name'] as String,
-          KeyedSubtree(key: ObjectKey(t), child: (tabKinds[t['kind']] ?? tabKinds['custom']!).page(i)),
+          (tabKinds[t['kind']] ?? tabKinds['custom']!).page(i),
+          ObjectKey(t),
         ),
-      ('SYS', const SystemPage()),
-      ('+', AddTabPage(onOpen: go)),
+      ('SYS', const SystemPage(), const ValueKey('sys')),
+      ('+', AddTabPage(onOpen: go), const ValueKey('add')),
     ];
     count = all.length;
     // un solo renglón que se desliza; con muchas pestañas no se come la pantalla
@@ -124,7 +138,7 @@ class _ShellState extends State<Shell> {
       padding: const EdgeInsets.only(right: Px.unit * 2, bottom: Px.unit * 2), // lugar para las sombras
       child: Row(
         children: [
-          for (final (i, (name, _)) in all.indexed)
+          for (final (i, (name, _, _)) in all.indexed)
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: PixelTile(
@@ -154,7 +168,9 @@ class _ShellState extends State<Shell> {
             }
           });
         },
-        children: [for (final (_, page) in all) _PageScope(child: page)],
+        // cada página con clave propia: al crear o borrar una pestaña, las demás no se corren de lugar
+        // (sin clave, el elemento de SYS pasaba a ser la pestaña nueva con su foco y sus dependencias)
+        children: [for (final (_, page, key) in all) _PageScope(key: key, child: page)],
       ),
     );
     final land = MediaQuery.orientationOf(context) == Orientation.landscape;
@@ -204,7 +220,7 @@ class _ShellState extends State<Shell> {
 /// Cada página en su propio FocusScope: al entrar, su autofocus le gana al foco que haya quedado
 /// en la barra de pestañas. En los bordes, las flechas siguen hacia la barra y APAGAR.
 class _PageScope extends StatefulWidget {
-  const _PageScope({required this.child});
+  const _PageScope({super.key, required this.child});
 
   final Widget child;
 
