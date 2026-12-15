@@ -18,7 +18,9 @@ enum SttState { idle, listening, transcribing }
 /// 120 s sin uso (`STT_IDLE`). El idioma es el de las respuestas de Claude (`replyLang`, SYS): los nueve que
 /// ofrece SYS existen en Whisper; si algún día falta uno, el servidor responde `unsupported_lang` y se usa español.
 class Stt extends ChangeNotifier {
-  static const port = 5701;
+  /// base (5701) para el dictado de un toque; small (5702) para el modo continuo: casi la mitad de errores (5,5 % vs 11 %), 0,6 s por trozo.
+  static const basePort = 5701, smallPort = 5702;
+  int port = basePort;
   static const upScript = '$pixelRoot/work/stt-npu/scripts/stt_up.sh';
 
   SttState state = SttState.idle;
@@ -45,7 +47,8 @@ class Stt extends ChangeNotifier {
     last = null;
     heard = false;
     level = 0;
-    _up = runShell('sh -c "$upScript $port" ').then<void>((_) {}, onError: (_) {}); // en paralelo al habla
+    port = basePort;
+    _up = runShell('sh -c "$upScript $port base" ').then<void>((_) {}, onError: (_) {}); // en paralelo al habla
     final err = await native.invokeMethod<String>('sttStart');
     if (err != null) {
       last = err;
@@ -142,7 +145,8 @@ class Stt extends ChangeNotifier {
     heard = false;
     level = 0;
     pending = 0;
-    _up = runShell('sh -c "$upScript $port" ').then<void>((_) {}, onError: (_) {});
+    port = smallPort;
+    _up = runShell('sh -c "$upScript $port small" ').then<void>((_) {}, onError: (_) {});
     final err = await native.invokeMethod<String>('sttStart', {'stream': true, 'port': port, 'lang': replyLang.value});
     if (err != null) {
       last = err;

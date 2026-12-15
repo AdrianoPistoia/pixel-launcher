@@ -33,7 +33,9 @@ object SttMic {
     private var lastLoud = 0
 
     /** [onEvent]: ("level", 0..1) ~10 veces por segundo, ("speech", 1) al empezar a hablar, ("end", 0 sin voz | 1 con voz). */
-    @Volatile var paused = false // modo continuo: mientras habla el TTS el micrófono se ignora (sin eco)
+    @Volatile var paused = false // modo continuo: el micrófono se ignora si Dart lo pide...
+    @Volatile var ttsBusy: () -> Boolean = { false } // ...o si suena algún TTS (lo conecta MainActivity)
+    @Volatile private var quietUntil = 0L
     private const val CHUNK_SILENCE_FRAMES = 30 // 0,6 s de pausa corta un trozo en modo continuo
     private const val CHUNK_MAX_FRAMES = 1250 // 25 s hablando sin pausa: se corta igual
 
@@ -56,7 +58,9 @@ object SttMic {
                 while (got < FRAME && running) { val k = r.read(f, got, FRAME - got); if (k <= 0) { running = false; break }; got += k }
                 if (got < FRAME) break
                 if (onChunk != null) {
-                    if (paused) { n = 0; spoke = false; loudRun = 0; silent = 0; speechStart = -1; continue } // habla el TTS: se descarta
+                    val now = System.currentTimeMillis()
+                    if (paused || ttsBusy()) quietUntil = now + 700
+                    if (now < quietUntil) { n = 0; spoke = false; loudRun = 0; silent = 0; speechStart = -1; continue } // habla el TTS: se descarta
                     if (!spoke && n > SR * 2) { // sin voz: solo se guarda el aire previo (0,4 s) para no perder el inicio
                         val keep = SR * 4 / 10; System.arraycopy(pcm, n - keep, pcm, 0, keep); n = keep
                     }

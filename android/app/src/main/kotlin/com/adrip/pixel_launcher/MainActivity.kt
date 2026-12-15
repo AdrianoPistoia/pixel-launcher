@@ -39,6 +39,7 @@ class MainActivity : FlutterActivity() {
     private var ttsReady = false
     private var ttsRate = 1f
     private var ttsQueued: String? = null // lo pedido mientras el motor arrancaba
+    @Volatile private var sysSpeaking = false // el TTS del sistema está hablando (para que el micrófono del modo conversacional no se oiga)
 
     private var ttsLang = "es"
     private fun applyTtsLang() {
@@ -55,6 +56,12 @@ class MainActivity : FlutterActivity() {
             ttsQueued = text
             tts = TextToSpeech(applicationContext) { status ->
                 ttsReady = status == TextToSpeech.SUCCESS
+                tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                    override fun onStart(id: String?) { sysSpeaking = true }
+                    override fun onDone(id: String?) { sysSpeaking = false }
+                    @Deprecated("Deprecated in Java") override fun onError(id: String?) { sysSpeaking = false }
+                    override fun onStop(id: String?, interrupted: Boolean) { sysSpeaking = false }
+                })
                 if (ttsReady) {
                     applyTtsLang()
                     tts?.setSpeechRate(ttsRate)
@@ -116,6 +123,7 @@ class MainActivity : FlutterActivity() {
                 }
             },
         )
+        SttMic.ttsBusy = { sysSpeaking || SherpaTts.busy() }
         chan = MethodChannel(engine.dartExecutor.binaryMessenger, "pixel_launcher")
         chan!!.setMethodCallHandler { call, result ->
             when (call.method) {

@@ -66,6 +66,11 @@ object SherpaTts {
     private val jobs = java.util.concurrent.LinkedBlockingQueue<Job>()
     private val plays = java.util.concurrent.LinkedBlockingQueue<Play>()
     private var started = false
+    @Volatile private var playing = false
+    @Volatile private var generating = false
+
+    /** Hay audio sonando, generándose o en cola (lo usa el micrófono del modo conversacional para no oírse). */
+    fun busy() = playing || generating || jobs.isNotEmpty() || plays.isNotEmpty()
 
     private fun stopped(j: Job) = j.done(mapOf("error" to "stopped"))
 
@@ -88,7 +93,8 @@ object SherpaTts {
     private fun generator() {
         while (true) {
             val job = jobs.take()
-            if (job.epoch != gen) { stopped(job); continue }
+            generating = true
+            if (job.epoch != gen) { generating = false; stopped(job); continue }
             try {
                 val t0 = System.currentTimeMillis()
                 val e = load(job.ctx, job.name)
@@ -103,7 +109,9 @@ object SherpaTts {
                     workers.submit<FloatArray> { if (gen != job.epoch) FloatArray(0) else e.generateWithConfig(b, c).samples }
                 }
                 plays.put(Play(job, futures, e.sampleRate(), System.currentTimeMillis(), loadMs))
+                generating = false
             } catch (t: Throwable) {
+                generating = false
                 log(job.ctx, "ERROR $t")
                 try { File(root(job.ctx), "last-error.txt").writeText(android.util.Log.getStackTraceString(t)) } catch (_: Throwable) {}
                 job.done(mapOf("error" to (t.javaClass.simpleName + ": " + (t.message ?: ""))))
@@ -114,8 +122,9 @@ object SherpaTts {
     private fun player() {
         while (true) {
             val p = plays.take()
+            playing = true
             val job = p.job
-            if (job.epoch != gen) { p.futures.forEach { it.cancel(true) }; stopped(job); continue }
+            if (job.epoch != gen) { playing = false; p.futures.forEach { it.cancel(true) }; stopped(job); continue }
             var track: AudioTrack? = null
             try {
                 track = AudioTrack.Builder()
@@ -146,6 +155,7 @@ object SherpaTts {
                 job.done(mapOf("error" to (t.javaClass.simpleName + ": " + (t.message ?: ""))))
             } finally {
                 try { track?.stop(); track?.release() } catch (_: Throwable) {}
+                playing = false
             }
         }
     }
