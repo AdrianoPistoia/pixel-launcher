@@ -183,6 +183,8 @@ class Stt extends ChangeNotifier {
   }
 
   /// Mientras habla el TTS el micrófono se ignora (sin eco); al terminar se vuelve a escuchar.
+  Future<void> flush() => native.invokeMethod('sttFlush');
+
   Future<void> setPaused(bool p) => native.invokeMethod('sttPause', {'paused': p});
 
   /// Deja de escuchar. Los trozos que ya se cortaron igual llegan a [chunks] si el servidor los alcanza.

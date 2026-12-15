@@ -1902,24 +1902,52 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
             if (queued.isNotEmpty) PixelTile(label: 'EN COLA (${queued.length})', onTap: () => _queueMenu(id)),
             ListenableBuilder(
               listenable: conversation,
-              builder: (_, _) => conversation.active && conversation.workerId == id
-                  ? PixelTile(
-                      leading: const PixelGlyph(_mic, size: Px.icon * 0.75),
-                      label: switch (conversation.state) {
-                        ConvState.speaking => 'HABLANDO... · TERMINAR',
-                        ConvState.thinking => 'PENSANDO... · TERMINAR',
-                        ConvState.listening =>
-                          stt.heard ? 'ESCUCHANDO ${'|' * (1 + (stt.level * 6).round())} · TERMINAR' : 'ESCUCHANDO... · TERMINAR',
-                      },
-                      selected: true,
-                      pulse: true,
-                      onTap: conversation.stop,
-                    )
-                  : PixelTile(
-                      leading: const PixelGlyph(_mic, size: Px.icon * 0.75),
-                      label: 'CONVERSAR',
-                      onTap: () => _converse(id, cwd),
+              builder: (_, _) {
+                final on = conversation.active && conversation.workerId == id;
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (on)
+                      PixelTile(
+                        leading: const PixelGlyph(_mic, size: Px.icon * 0.75),
+                        label: switch (conversation.state) {
+                          ConvState.speaking => 'HABLANDO... · TERMINAR',
+                          ConvState.thinking => 'PENSANDO... · TERMINAR',
+                          ConvState.listening =>
+                            conversation.ptt && !conversation.talking
+                                ? 'MIC CERRADO · TERMINAR'
+                                : stt.heard
+                                ? 'ESCUCHANDO ${'|' * (1 + (stt.level * 6).round())} · TERMINAR'
+                                : 'ESCUCHANDO... · TERMINAR',
+                        },
+                        selected: true,
+                        pulse: true,
+                        onTap: conversation.stop,
+                      )
+                    else
+                      PixelTile(
+                        leading: const PixelGlyph(_mic, size: Px.icon * 0.75),
+                        label: 'CONVERSAR',
+                        onTap: () => _converse(id, cwd),
+                      ),
+                    // push-to-talk: un toque abre el micrófono, el siguiente lo cierra y manda
+                    if (on && conversation.ptt)
+                      PixelTile(
+                        label: conversation.talking ? 'SOLTAR Y ENVIAR' : 'TOCAR PARA HABLAR',
+                        selected: conversation.talking,
+                        pulse: conversation.talking,
+                        onTap: conversation.toggleTalk,
+                      ),
+                    PixelTile(
+                      label: conversation.ptt ? 'PUSH TO TALK: SÍ' : 'PUSH TO TALK: NO',
+                      selected: conversation.ptt,
+                      onTap: () => conversation.setPtt(!conversation.ptt),
                     ),
+                  ],
+                );
+              },
             ),
             PixelTile(label: '⚙', onTap: () => _settings(id)),
           ],
@@ -2081,6 +2109,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
   /// Engranaje: uso del plan, modo auto, voz (se expande con sus opciones) y envío automático de la cola.
   void _settings(String id) {
     loadReplyLang(); // el selector de idioma muestra lo guardado
+    conversation.loadPtt();
     showPixelDialog<void>(
     context,
     'Ajustes',

@@ -1,11 +1,30 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'claude.dart';
 import 'stt.dart';
 import 'tts.dart';
 
+
+/// Palabras con las que una frase casi nunca termina: si el trozo acaba así, el usuario va a seguir.
+const _continuers = {
+  'y', 'o', 'u', 'e', 'pero', 'que', 'de', 'del', 'la', 'el', 'los', 'las', 'un', 'una', 'unos', 'unas', 'con', 'para', 'por',
+  'porque', 'entonces', 'como', 'mi', 'tu', 'su', 'a', 'en', 'si', 'cuando', 'donde', 'sobre', 'sin', 'más', 'menos', 'muy',
+  'también', 'además', 'este', 'esta', 'eso', 'esto', 'me', 'te', 'se', 'lo', 'le', 'and', 'but', 'the', 'to', 'of', 'in',
+};
+
+/// Cuánto esperar tras el último trozo antes de dar por terminado el turno: poco si cerró la oración (Whisper puntúa),
+/// bastante si quedó cortada en una coma o en una palabra de enlace, y lo normal en el resto.
+Duration turnGapFor(String text) {
+  final t = text.trimRight();
+  if (t.isEmpty) return const Duration(milliseconds: 1000);
+  if (RegExp(r'[.?!…]["»)]*$').hasMatch(t)) return const Duration(milliseconds: 500);
+  final last = t.split(RegExp(r'\s+')).last.toLowerCase().replaceAll(RegExp(r'[^a-záéíóúñü]'), '');
+  if (t.endsWith(',') || t.endsWith(';') || _continuers.contains(last)) return const Duration(milliseconds: 1800);
+  return const Duration(milliseconds: 1000);
+}
 enum ConvState { listening, thinking, speaking }
 
 /// Modo conversacional: el usuario habla (STT continuo por trozos) y un orquestador liviano (sesión Haiku oculta, ver
@@ -14,8 +33,6 @@ enum ConvState { listening, thinking, speaking }
 /// sesión de trabajo (eventos locales `conv`). Mientras suena el TTS el micrófono se ignora (sin eco); en esta primera
 /// versión no hay interrupción por voz.
 class Conversation extends ChangeNotifier {
-  /// Silencio tras el último trozo para dar por terminado el turno del usuario.
-  static const turnGap = Duration(milliseconds: 1300);
 
   bool active = false;
   String partial = ''; // lo que el usuario viene diciendo y todavía no se mandó
@@ -26,6 +43,12 @@ class Conversation extends ChangeNotifier {
   DateTime _quietAt = DateTime.fromMillisecondsSinceEpoch(0);
   int _seen = 0; // eventos del orquestador ya reflejados en la consola
   Map<String, dynamic>? _partialEv; // línea en vivo de lo que se va diciendo
+
+  /// Push-to-talk (persistido): el micrófono solo escucha entre dos toques; soltar manda lo dicho sin esperar silencio.
+  bool ptt = false;
+  bool talking = false; // push-to-talk: el micrófono está abierto
+  bool _force = false; // se soltó el botón: mandar apenas llegue el último trozo
+  bool _micClosed = false;
 
   ConvState get state {
     if (tts.pending > 0) return ConvState.speaking;
@@ -48,6 +71,10 @@ class Conversation extends ChangeNotifier {
     bridge.orchWorkers[orchId!] = (id: worker, cwd: cwdOfWorker);
     _chunks = stt.chunks.listen(_onChunk);
     _tick = Timer.periodic(const Duration(milliseconds: 250), (_) => _step());
+    talking = false;
+    _force = false;
+    _micClosed = false;
+    _applyMic();
     stt.addListener(notifyListeners);
     bridge.addListener(_sync);
     tts.addListener(notifyListeners);
@@ -97,7 +124,8 @@ class Conversation extends ChangeNotifier {
     partial = partial.isEmpty ? t : '$partial $t';
     _showPartial();
     _commit?.cancel();
-    _commit = Timer(turnGap, _flush);
+    if (ptt && !_force) return; // push-to-talk: el turno lo cierra soltar el botón, no el silencio
+    _commit = Timer(_force ? const Duration(milliseconds: 60) : turnGapFor(partial), _flush);
     notifyListeners();
   }
 
@@ -111,18 +139,19 @@ class Conversation extends ChangeNotifier {
     if (text.isEmpty) return;
     partial = '';
     _showPartial(); // saca la línea en vivo: el mensaje definitivo entra por _sync
+    _force = false;
     bridge.enqueue(orchId!, cwd!, text, voice: true);
     notifyListeners();
   }
 
   /// Silencia el micrófono mientras habla el TTS (y 0,6 s después, por el eco) y lo reactiva al terminar.
   void _step() {
+    _applyMic();
     final now = DateTime.now();
     if (tts.pending > 0) _quietAt = now.add(const Duration(milliseconds: 600));
     final speaking = tts.pending > 0 || now.isBefore(_quietAt);
     if (speaking != _muted) {
       _muted = speaking;
-      stt.setPaused(speaking);
       if (speaking) {
         partial = '';
         _showPartial();
@@ -131,10 +160,58 @@ class Conversation extends ChangeNotifier {
     }
   }
 
+
+  /// Abre o cierra el micrófono de verdad según el modo: con push-to-talk solo está abierto mientras [talking].
+  void _applyMic() {
+    final closed = ptt && !talking;
+    if (closed == _micClosed) return;
+    _micClosed = closed;
+    stt.setPaused(closed);
+  }
+
+  Future<void> loadPtt() async {
+    ptt = await SharedPreferencesAsync().getBool('conv_ptt') ?? false;
+    notifyListeners();
+  }
+
+  Future<void> setPtt(bool v) async {
+    ptt = v;
+    talking = false;
+    _force = false;
+    if (active) _applyMic();
+    await SharedPreferencesAsync().setBool('conv_ptt', v);
+    notifyListeners();
+  }
+
+  /// Push-to-talk: un toque abre el micrófono; el siguiente lo cierra, corta el trozo en curso y manda todo lo dicho.
+  Future<void> toggleTalk() async {
+    if (!active || !ptt) return;
+    if (!talking) {
+      _force = false;
+      if (tts.pending > 0) tts.stop(); // hablar encima corta al orquestador
+      talking = true;
+      _applyMic();
+    } else {
+      _force = true;
+      await stt.flush(); // el trozo a medias sale ya, sin esperar la pausa
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      talking = false;
+      _applyMic();
+      // si no había nada a medias, igual se manda lo que ya se había transcripto
+      _commit?.cancel();
+      _commit = Timer(const Duration(milliseconds: 350), () {
+        if (_force && stt.pending == 0) _flush();
+        _force = false;
+      });
+    }
+    notifyListeners();
+  }
   /// Termina: corta el micrófono y la voz y borra la sesión del orquestador (la de trabajo queda como estaba).
   Future<void> stop() async {
     if (!active) return;
     active = false;
+    talking = false;
+    _force = false;
     _tick?.cancel();
     _commit?.cancel();
     await _chunks?.cancel();

@@ -166,3 +166,43 @@ class Tts extends ChangeNotifier {
 }
 
 final tts = Tts();
+
+/// Abreviaturas que terminan en punto sin cerrar la oración.
+const _abbr = {'sr', 'sra', 'srta', 'dr', 'dra', 'ej', 'aprox', 'núm', 'vs', 'ud', 'uds', 'av', 'tel', 'pág', 'cap', 'ing', 'lic'};
+
+/// Oraciones completas de [text] desde la posición [from] (para hablar mientras Claude todavía escribe).
+/// Un punto cierra la oración solo si lo sigue un espacio (no "3.5" ni "v1.2") y no es una abreviatura; `?`, `!`, `…` y
+/// los saltos de línea cierran enseguida. Con [flush] lo que queda sin cerrar también sale. `end` es hasta dónde se consumió.
+({List<String> done, int end}) takeSentences(String text, int from, {bool flush = false}) {
+  final out = <String>[];
+  var start = from;
+  for (var i = from; i < text.length; i++) {
+    final c = text[i];
+    var ends = false;
+    if (c == '?' || c == '!' || c == '…' || c == '\n') {
+      ends = true;
+    } else if (c == '.') {
+      final next = i + 1 < text.length ? text[i + 1] : null;
+      if (next == null) {
+        ends = flush; // un punto al final del buffer todavía puede ser "3." o "Sr."
+      } else if (RegExp(r'\s').hasMatch(next)) {
+        final w = RegExp(r'([A-Za-zÁÉÍÓÚáéíóúñÑ]+)$').firstMatch(text.substring(start, i))?[1]?.toLowerCase();
+        ends = w == null || !_abbr.contains(w);
+      }
+    }
+    if (!ends) continue;
+    // los cierres pegados ("?!", "...", comillas) van con la oración
+    while (i + 1 < text.length && '.?!…"»)'.contains(text[i + 1]) && c != '\n') {
+      i++;
+    }
+    final s = text.substring(start, i + 1).trim();
+    if (s.length > 1 || RegExp(r'\w').hasMatch(s)) out.add(s);
+    start = i + 1;
+  }
+  if (flush) {
+    final rest = text.substring(start).trim();
+    if (rest.isNotEmpty) out.add(rest);
+    start = text.length;
+  }
+  return (done: out, end: start);
+}

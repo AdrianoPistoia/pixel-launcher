@@ -182,6 +182,7 @@ class Bridge extends ChangeNotifier {
   final orchIds = <String>{};
   final orchWorkers = <String, ({String id, String cwd})>{};
   final watching = <String, String>{};
+  final _spoke = <String, int>{}; // orquestador: hasta dónde del texto en vivo ya se habló
   final live = <String, String>{}; // texto de la respuesta que Claude está escribiendo ahora (stream), por sesión
   final usage =
       <String, Map<String, dynamic>>{}; // última ventana de uso por nombre (five_hour, seven_day…), ver usageWindows
@@ -266,10 +267,17 @@ class Bridge extends ChangeNotifier {
           final d = e is Map ? e['delta'] : null;
           if (e is Map && e['type'] == 'message_start') {
             live.remove(id);
+            if (id != null) _spoke.remove(id);
           } else if (d is Map && d['type'] == 'text_delta') {
             live[id!] = '${live[id] ?? ''}${d['text']}';
+            if (orchIds.contains(id)) _speakStream(id);
           }
           break;
+        }
+        if (ev['type'] == 'assistant' && orchIds.contains(id)) {
+          if ((live[id] ?? '').isEmpty) live[id!] = [for (final b in blocksOf(ev)) if (b['type'] == 'text') '${b['text']}'].join(' ');
+          _speakStream(id!, flush: true);
+          _spoke.remove(id);
         }
         if (ev['type'] == 'assistant' || ev['type'] == 'result') live.remove(id);
         (events[id!] ??= []).add(ev);
@@ -279,7 +287,7 @@ class Bridge extends ChangeNotifier {
         }
         if (ev['type'] == 'result') {
           busy.remove(id);
-          if (voiceIds.contains(id) && ev['is_error'] != true) {
+          if (voiceIds.contains(id) && !orchIds.contains(id) && ev['is_error'] != true) {
             tts.speak(
               lastReply(events[id]!),
               session: sessions.where((s) => s['id'] == id).firstOrNull?['title'] as String? ?? 'sin título',
@@ -368,6 +376,15 @@ class Bridge extends ChangeNotifier {
   final drafts = <String, List<Attachment>>{};
 
   /// Deja un mensaje en cola; si la sesión está libre, se manda enseguida.
+
+  /// Habla las oraciones que el orquestador ya completó en su texto en vivo, sin esperar a que termine el turno.
+  void _speakStream(String id, {bool flush = false}) {
+    final r = takeSentences(live[id] ?? '', _spoke[id] ?? 0, flush: flush);
+    _spoke[id] = r.end;
+    for (final s in r.done) {
+      tts.speak(s);
+    }
+  }
   void enqueue(String id, String cwd, String text, {List<Attachment> files = const [], bool voice = false}) {
     if (!busy.contains(id)) return send(id, cwd, text, files: files, voice: voice);
     (queue[id] ??= []).add(QueuedMsg(cwd, text, files, voice));
@@ -730,7 +747,14 @@ final _tools = [
     'description':
         'Solo en el modo conversacional: le pasa una tarea a la sesión de trabajo (la que tiene herramientas, archivos y el repo). '
         '`task` tiene que bastarse sola: objetivo, contexto y qué devolver. El resultado llega después como mensaje.',
-    'inputSchema': _schema({'task': 'string'}),
+    'inputSchema': _schema({'task': 'string'})
+      ..['properties'] = {
+        'task': {'type': 'string', 'description': 'La tarea, que se baste sola.'},
+        'say': {
+          'type': 'string',
+          'description': 'Frase corta (3 a 8 palabras) que se dice en voz alta YA, mientras el trabajo corre; ej. "dejame mirar el clima".',
+        },
+      },
   },
   {
     'name': 'projects_get',
@@ -1022,6 +1046,8 @@ String _delegate(Map args, Uri from) {
   if (worker == null) throw 'delegate solo existe en el modo conversacional.';
   final task = '${args['task'] ?? ''}'.trim();
   if (task.isEmpty) throw 'Falta `task`: la tarea, que se baste sola.';
+  final say = '${args['say'] ?? ''}'.trim();
+  if (say.isNotEmpty) tts.speak(say); // relleno inmediato: sin esperar otra vuelta del modelo
   bridge.watching[worker.id] = orch!;
   bridge.enqueue(worker.id, worker.cwd, task);
   return 'Delegado. Va a tardar: seguí conversando y cuando termine te llega un mensaje [RESULTADO DEL TRABAJO].';

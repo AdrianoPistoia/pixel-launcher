@@ -162,6 +162,7 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.success(r) }
                     }
                 }
+                "sttFlush" -> { SttMic.flushReq = true; result.success(null) }
                 "sttPause" -> { SttMic.paused = call.argument<Boolean>("paused") == true; result.success(null) }
                 "sttCancel" -> { SttMic.finish(); result.success(null) }
                 "ttsModels" -> result.success(SherpaTts.models(this))

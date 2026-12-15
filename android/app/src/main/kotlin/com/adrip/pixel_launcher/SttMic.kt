@@ -36,6 +36,7 @@ object SttMic {
     @Volatile var paused = false // modo continuo: el micrófono se ignora si Dart lo pide...
     @Volatile var ttsBusy: () -> Boolean = { false } // ...o si suena algún TTS (lo conecta MainActivity)
     @Volatile private var quietUntil = 0L
+    @Volatile var flushReq = false // modo continuo: corta ya el trozo en curso (al soltar el push-to-talk)
     private const val CHUNK_SILENCE_FRAMES = 30 // 0,6 s de pausa corta un trozo en modo continuo
     private const val CHUNK_MAX_FRAMES = 1250 // 25 s hablando sin pausa: se corta igual
 
@@ -78,7 +79,9 @@ object SttMic {
                 } else { loudRun = 0; if (spoke) silent++ else if (onChunk == null && frames > NO_SPEECH_FRAMES) { onEvent("end", 0.0); break } }
                 if (onChunk != null) {
                     // modo continuo: una pausa (o 25 s seguidos) entrega el trozo y sigue escuchando
-                    if (spoke && (silent >= CHUNK_SILENCE_FRAMES || (n - speechStart) / FRAME >= CHUNK_MAX_FRAMES)) {
+                    if (flushReq && !spoke) flushReq = false
+                    if (spoke && (silent >= CHUNK_SILENCE_FRAMES || (n - speechStart) / FRAME >= CHUNK_MAX_FRAMES || flushReq)) {
+                        flushReq = false
                         val pad = SR * 3 / 10; val a = max(0, speechStart - pad); val b = minOf(n, lastLoud + pad)
                         if (b - a >= SR / 5) onChunk(pcm.copyOfRange(a, b))
                         n = 0; spoke = false; loudRun = 0; silent = 0; speechStart = -1; onEvent("chunkEnd", 0.0)

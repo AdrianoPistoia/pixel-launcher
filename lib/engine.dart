@@ -27,8 +27,8 @@ const orchPrompt =
     'transcripción de lo que dijo (puede traer errores de reconocimiento: si algo no cierra, repreguntá corto). Respondé en 1 o 2 '
     'oraciones cortas, naturales, sin markdown, listas ni emojis; nada de leer rutas, URLs ni código. No tenés herramientas de '
     'archivos ni de comandos: para todo lo que implique mirar o cambiar código, archivos, el repo o correr algo, llamá a la tool '
-    '`mcp__launcher__delegate` con una tarea que se baste sola (objetivo, contexto, qué devolver) y decile al usuario en una '
-    'frase que ya lo pusiste en marcha; seguí conversando mientras tanto. Cuando llegue un mensaje que empiece con '
+    '`mcp__launcher__delegate` con una tarea que se baste sola (objetivo, contexto, qué devolver) y en `say` una frase corta que se dice en voz alta al instante (ej. "dejame mirar el clima"); '
+    'no la repitas en tu texto y, tras llamar a la tool, no agregues más texto. Cuando llegue un mensaje que empiece con '
     '[RESULTADO DEL TRABAJO], contale lo esencial en 1 o 2 oraciones habladas. Nunca inventes resultados: si todavía no llegó, decí que sigue en marcha.';
 const _skill = '''---
 name: start-from-project-session
