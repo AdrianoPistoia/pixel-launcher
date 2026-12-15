@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
+import 'package:pixel_launcher/apps.dart' show native;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pixel_launcher/engine.dart';
 import 'package:pixel_launcher/lang.dart';
@@ -62,5 +64,36 @@ void main() {
     final on = sessionArgs(id: 'X', resume: true, mcpJson: '{}', plugin: false, skip: true);
     expect(on, contains('--dangerously-skip-permissions'));
     expect(on, containsAll(deniedTools));
+  });
+
+  group('registro de sesiones: carga tras actualizar', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const reg = '[{"id":"11111111-1111-4111-8111-111111111111","cwd":"/root/x","title":"vieja","updated":5}]';
+    late List<String> cmds;
+    late bool up;
+    setUp(() {
+      cmds = [];
+      up = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(native, (c) async {
+        if (c.method != 'shell') return null;
+        final cmd = '${(c.arguments as Map)['cmd']}';
+        cmds.add(cmd);
+        if (!up) throw PlatformException(code: 'no-shell');
+        if (cmd.startsWith('if [ -e')) return {'code': 0, 'out': reg};
+        return {'code': 0, 'out': ''};
+      });
+    });
+
+    test('sin server no se marca como cargado, no se pisa el registro y después carga', () async {
+      final out = <Map<String, dynamic>>[];
+      final e = Engine(out.add);
+      await e.handle({'op': 'sessions', '_try': 99}); // sin reintentos programados
+      expect(out.single['op'], 'error');
+      expect(cmds.any((c) => c.contains('base64 -d >')), isFalse); // nada escrito
+      up = true;
+      out.clear();
+      await e.handle({'op': 'sessions'});
+      expect((out.single['list'] as List).single['title'], 'vieja');
+    });
   });
 }

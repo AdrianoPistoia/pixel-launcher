@@ -120,22 +120,43 @@ class Engine {
   bool _loaded = false;
   bool _pluginOk = false;
 
-  Future<void> _load() async {
-    if (_loaded) return;
-    _loaded = true;
+  Future<bool>? _loading;
+
+  /// Carga el registro. Solo queda "cargado" si se pudo leer de verdad: si el server de shell todavía no está (justo
+  /// después de actualizar) devuelve false y la próxima op reintenta. Mientras no cargue, [_save] no escribe, así
+  /// nunca se pisa el registro bueno con una lista incompleta.
+  Future<bool> _load() => _loaded ? Future.value(true) : _loading ??= _doLoad().whenComplete(() => _loading = null);
+
+  static const _noFile = '__PIXEL_NO_REGISTRY__';
+
+  Future<bool> _doLoad() async {
     // El registro vive en un archivo fuera de los datos de la app: limpiar la app o reinstalarla no lo borra.
-    // Si todavía no existe, se toma una sola vez lo que había en SharedPreferences (versión anterior).
-    final r = await runShell('cat $registry 2>/dev/null');
-    var raw = '${r?['out']}'.trim();
-    final fromPrefs = raw.isEmpty;
-    if (fromPrefs) raw = await SharedPreferencesAsync().getString(_prefs) ?? '';
-    if (raw.isNotEmpty) {
-      for (final s in jsonDecode(raw) as List) {
-        _sessions[s['id'] as String] = Map<String, dynamic>.from(s as Map);
-      }
-      if (fromPrefs) await _save();
+    // Si de verdad no existe (distinto de "no pude leerlo"), se toma una sola vez lo de SharedPreferences.
+    String text;
+    try {
+      final r = await runShell('if [ -e $registry ]; then cat $registry; else echo $_noFile; fi');
+      if (r == null || r['code'] != 0) return false;
+      text = '${r['out']}'.trim();
+    } catch (_) {
+      return false; // sin server todavía
     }
+    final fromPrefs = text == _noFile;
+    if (fromPrefs) text = await SharedPreferencesAsync().getString(_prefs) ?? '';
+    final parsed = <String, Map<String, dynamic>>{};
+    try {
+      if (text.isNotEmpty) {
+        for (final s in jsonDecode(text) as List) {
+          parsed[s['id'] as String] = Map<String, dynamic>.from(s as Map);
+        }
+      }
+    } catch (_) {
+      if (!fromPrefs) return false; // registro ilegible o cortado: no se lo pisa
+    }
+    _sessions.addAll(parsed);
+    _loaded = true;
+    if (fromPrefs && parsed.isNotEmpty) await _save();
     _pluginOk = await _installPlugin();
+    return true;
   }
 
   static const turnLog = '$home/.pixel/stats.jsonl'; // un `result` por línea (costo y duración), ver lib/stats.dart
@@ -177,6 +198,7 @@ class Engine {
 
   /// Escribe el registro completo (a un temporal y renombra: un corte no lo deja a medias).
   Future<void> _save() {
+    if (!_loaded) return Future.value(); // sin carga exitosa se pisaría el registro con una lista parcial
     final b64 = base64Encode(utf8.encode(jsonEncode(_sessions.values.toList())));
     return _saving = _saving.then((_) async {
       try {
@@ -226,7 +248,7 @@ class Engine {
   /// También recorre la carpeta propia: si la lista se perdió (reinstalar con otra firma borra las preferencias) los
   /// transcripts siguen ahí y se vuelven a registrar. Devuelve un resumen.
   Future<String> importSessions([String src = importSource]) async {
-    await _load();
+    if (!await _load()) return 'No pude leer el registro de sesiones: el server de shell no responde';
     final r = await runShell(
       r"""for f in SRC/*/*.jsonl OWN/*/*.jsonl; do [ -f "$f" ] || continue; """
       r"""printf '%s\t%s\t' "$f" "$(stat -c %Y "$f")"; """
@@ -279,7 +301,15 @@ class Engine {
   void _error(String? id, String msg) => emit({'op': 'error', 'id': id, 'message': msg});
 
   Future<void> handle(Map<String, dynamic> m) async {
-    await _load();
+    if (!await _load()) {
+      // típico justo después de actualizar: el server de shell tarda en volver. Se reintenta solo para que la lista
+      // aparezca sin tener que reiniciar la app.
+      if (m['op'] == 'sessions' && (m['_try'] as int? ?? 0) < 20) {
+        Future.delayed(const Duration(seconds: 3), () => handle({...m, '_try': (m['_try'] as int? ?? 0) + 1})).ignore();
+        return;
+      }
+      return _error(null, 'El server de shell todavía no responde: no se pudo leer la lista de sesiones');
+    }
     final op = m['op'], id = m['id'] as String?;
     switch (op) {
       case 'sessions':
