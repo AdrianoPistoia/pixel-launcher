@@ -163,6 +163,7 @@ List<Line> chatLines(List<Map> events, String cwd) {
               ],
           ];
         }(),
+        'conv' => [(ev['user'] == true ? Msg.user : Msg.claude, '${ev['text']}', null)],
         'result' => [_result(ev)],
         'system' when ev['subtype'] == 'api_retry' => [
           (
@@ -897,50 +898,13 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
     );
   }
 
-  /// Modo conversacional: diálogo con la charla en vivo. Hablás, el orquestador contesta en voz alta y delega el trabajo
-  /// a esta sesión. Cerrar el diálogo termina la conversación.
+  /// Modo conversacional: la charla se ve en esta misma consola (líneas `conv`). Hablás, el orquestador contesta en voz
+  /// alta y delega el trabajo a esta sesión. El tile de estado de abajo la termina.
   Future<void> _converse(String id, String cwd) async {
     final err = await conversation.start(id, cwd);
-    if (!mounted) return;
-    if (err != null) {
+    if (err != null && mounted) {
       await showPixelDialog<void>(context, 'No se pudo escuchar', (ctx) => Text(err, style: Px.text));
-      return;
     }
-    await showPixelDialog<void>(
-      context,
-      'Conversación',
-      (ctx) => ListenableBuilder(
-        listenable: conversation,
-        builder: (_, _) {
-          final lines = conversation.lines;
-          final shown = lines.length > 6 ? lines.sublist(lines.length - 6) : lines;
-          final label = switch (conversation.state) {
-            ConvState.speaking => 'HABLANDO...',
-            ConvState.thinking => 'PENSANDO...',
-            ConvState.listening => stt.heard ? 'ESCUCHANDO ${'|' * (1 + (stt.level * 6).round())}' : 'ESCUCHANDO...',
-          };
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final (user, t) in shown)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Text('${user ? 'VOS' : 'CLAUDE'}: $t', style: user ? Px.text.copyWith(color: Px.dim) : Px.text),
-                ),
-              if (conversation.partial.isNotEmpty)
-                Text('VOS: ${conversation.partial}...', style: Px.text.copyWith(color: Px.dim)),
-              const SizedBox(height: 8),
-              Text(label, style: Px.text),
-              if (stt.last != null) Text(stt.last!, style: Px.text.copyWith(color: Px.dim)),
-              const SizedBox(height: 8),
-              PixelTile(autofocus: true, label: 'TERMINAR', onTap: () => Navigator.pop(ctx)),
-            ],
-          );
-        },
-      ),
-    );
-    await conversation.stop();
   }
 
   /// Dictado en vivo: sigue escuchando y agrega cada trozo (por pausa) al texto apenas se transcribe. Otro toque corta.
@@ -1936,10 +1900,26 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                 },
               ),
             if (queued.isNotEmpty) PixelTile(label: 'EN COLA (${queued.length})', onTap: () => _queueMenu(id)),
-            PixelTile(
-              leading: const PixelGlyph(_mic, size: Px.icon * 0.75),
-              label: 'CONVERSAR',
-              onTap: () => _converse(id, cwd),
+            ListenableBuilder(
+              listenable: conversation,
+              builder: (_, _) => conversation.active && conversation.workerId == id
+                  ? PixelTile(
+                      leading: const PixelGlyph(_mic, size: Px.icon * 0.75),
+                      label: switch (conversation.state) {
+                        ConvState.speaking => 'HABLANDO... · TERMINAR',
+                        ConvState.thinking => 'PENSANDO... · TERMINAR',
+                        ConvState.listening =>
+                          stt.heard ? 'ESCUCHANDO ${'|' * (1 + (stt.level * 6).round())} · TERMINAR' : 'ESCUCHANDO... · TERMINAR',
+                      },
+                      selected: true,
+                      pulse: true,
+                      onTap: conversation.stop,
+                    )
+                  : PixelTile(
+                      leading: const PixelGlyph(_mic, size: Px.icon * 0.75),
+                      label: 'CONVERSAR',
+                      onTap: () => _converse(id, cwd),
+                    ),
             ),
             PixelTile(label: '⚙', onTap: () => _settings(id)),
           ],

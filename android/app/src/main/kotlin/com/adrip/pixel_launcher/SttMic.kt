@@ -100,8 +100,18 @@ object SttMic {
         return if (b - a < SR / 5) null else pcm.copyOfRange(a, b)
     }
 
+    /** Sube el volumen hasta un pico de ~0,7 (máx. x8): Whisper rinde peor con voz baja y el log-mel no es invariante a la ganancia. */
+    private fun normalized(a: ShortArray): ShortArray {
+        var peak = 1
+        for (v in a) { val m = if (v < 0) -v.toInt() else v.toInt(); if (m > peak) peak = m }
+        val g = (0.7 * 32767 / peak).coerceIn(1.0, 8.0)
+        if (g < 1.05) return a
+        return ShortArray(a.size) { (a[it] * g).toInt().coerceIn(-32768, 32767).toShort() }
+    }
+
     /** Manda [audio] al servidor y devuelve {text, ms...} o {error}. Reintenta la conexión mientras el servidor carga. */
-    fun transcribe(port: Int, lang: String, audio: ShortArray, connectTimeoutMs: Int): Map<String, Any?> {
+    fun transcribe(port: Int, lang: String, raw: ShortArray, connectTimeoutMs: Int): Map<String, Any?> {
+        val audio = normalized(raw)
         val t0 = System.nanoTime()
         var sock: Socket? = null
         val deadline = System.currentTimeMillis() + connectTimeoutMs

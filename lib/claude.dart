@@ -500,6 +500,21 @@ class Bridge extends ChangeNotifier {
     notifyListeners();
   }
 
+
+  /// Evento local (no viaja a claude ni queda en el transcript), p. ej. la charla del modo conversacional dentro de la consola.
+  void addLocal(String id, Map<String, dynamic> ev) {
+    (events[id] ??= []).add(ev);
+    notifyListeners();
+  }
+
+  /// Quita un evento local agregado con [addLocal].
+  void removeLocal(String id, Map ev) {
+    events[id]?.remove(ev);
+    notifyListeners();
+  }
+
+  /// Avisa un cambio de un evento local ya agregado (p. ej. el texto parcial que se va completando).
+  void touchLocal() => notifyListeners();
   void stop(String id) => _send({'op': 'stop', 'id': id});
 
   void close(String id) => _send({'op': 'close', 'id': id});
