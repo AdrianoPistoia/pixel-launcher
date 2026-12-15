@@ -2110,6 +2110,8 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
   void _settings(String id) {
     loadReplyLang(); // el selector de idioma muestra lo guardado
     conversation.loadPtt();
+    stt.loadModels(); // los modelos de voz a texto instalados y el elegido
+    var ttsOpen = false; // sección TTS desplegada
     showPixelDialog<void>(
     context,
     'Ajustes',
@@ -2125,7 +2127,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
 
         Widget gap(Widget w) => Padding(padding: const EdgeInsets.only(top: 4), child: w);
         return ListenableBuilder(
-          listenable: Listenable.merge([tts, replyLang]),
+          listenable: Listenable.merge([tts, replyLang, stt]),
           builder: (_, _) => Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2210,6 +2212,30 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                   ),
                 ),
               ],
+              // TTS: voz de entrada y salida; al desplegarla salen los modelos Whisper (voz a texto) para el dictado y la conversación
+              gap(
+                PixelTile(
+                  label: ttsOpen ? '▾ TTS' : '▸ TTS',
+                  selected: ttsOpen,
+                  maxLines: null,
+                  onTap: () => setLocal(() => ttsOpen = !ttsOpen),
+                ),
+              ),
+              if (ttsOpen)
+                for (final conv in [false, true])
+                  gap(
+                    Padding(
+                      padding: const EdgeInsets.only(left: 16),
+                      child: PixelTile(
+                        label:
+                            '${conv ? 'STT CONVERSACIÓN' : 'STT DICTADO'}: ${(conv ? stt.convModel : stt.dictModel).toUpperCase()} · ${Stt.infoOf(conv ? stt.convModel : stt.dictModel)}',
+                        maxLines: null,
+                        onTap: () => showPixelMenu(ctx, conv ? 'Modelo Whisper de la conversación' : 'Modelo Whisper del dictado', [
+                          for (final m in stt.installed) ('${m.toUpperCase()} · ${Stt.infoOf(m)}', () => stt.setModel(m, conversation: conv)),
+                        ]),
+                      ),
+                    ),
+                  ),
               gap(
                 PixelTile(
                   label: bridge.autoSendQueue ? 'ENVÍO AUTOMÁTICO DE COLA: SÍ' : 'ENVÍO AUTOMÁTICO DE COLA: NO',

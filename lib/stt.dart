@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'apps.dart';
 import 'claude.dart';
@@ -19,8 +20,49 @@ enum SttState { idle, listening, transcribing }
 /// ofrece SYS existen en Whisper; si algún día falta uno, el servidor responde `unsupported_lang` y se usa español.
 class Stt extends ChangeNotifier {
   /// base (5701) para el dictado de un toque; small (5702) para el modo continuo: casi la mitad de errores (5,5 % vs 11 %), 0,6 s por trozo.
-  static const basePort = 5701, smallPort = 5702;
-  int port = basePort;
+  static const _sttRoot = '$pixelRoot/work/stt-npu';
+
+  /// Puerto de cada modelo (un servidor por modelo: así uno no pisa al otro y salen solos al quedar sin uso).
+  static int portFor(String m) => switch (m) { 'base' => 5701, 'small' => 5702, 'medium' => 5703, 'turbo' => 5704, _ => 5709 };
+
+  /// Lo medido en el NPU (docs: stt-npu/README_MIC.md); los que no están salen como "sin medir".
+  static const modelInfo = {'base': '0,25 GB · error 10,6 %', 'small': '0,67 GB · error 5,5 %'};
+  static String infoOf(String m) => modelInfo[m] ?? 'sin medir';
+
+  /// Modelo del dictado de un toque y del modo continuo/conversación (SYS > TTS); se guardan.
+  String dictModel = 'base', convModel = 'small';
+  List<String> installed = const ['base', 'small'];
+
+  bool _loaded = false;
+  Future<void> _ensureLoaded() async {
+    if (_loaded) return;
+    _loaded = true;
+    await loadModels();
+  }
+
+  Future<void> loadModels() async {
+    final p = SharedPreferencesAsync();
+    dictModel = await p.getString('stt_model_dict') ?? 'base';
+    convModel = await p.getString('stt_model_conv') ?? 'small';
+    // instalado = tiene los context binaries del NPU y el tokenizer
+    final r = await runShell(
+      'for d in $_sttRoot/models/*/; do [ -f \$d/enc_lns.onnx.ctx.onnx ] && [ -f \$d/dec_step_S224_head_kv16.onnx.ctx.onnx ] && [ -f \$d/tok.bin ] && basename \$d; done',
+    );
+    final l = '${r?['out'] ?? ''}'.split('\n').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+    if (l.isNotEmpty) installed = l;
+    notifyListeners();
+  }
+
+  Future<void> setModel(String m, {required bool conversation}) async {
+    if (conversation) {
+      convModel = m;
+    } else {
+      dictModel = m;
+    }
+    await SharedPreferencesAsync().setString(conversation ? 'stt_model_conv' : 'stt_model_dict', m);
+    notifyListeners();
+  }
+  int port = 5701;
   static const upScript = '$pixelRoot/work/stt-npu/scripts/stt_up.sh';
 
   SttState state = SttState.idle;
@@ -44,11 +86,12 @@ class Stt extends ChangeNotifier {
   /// Empieza a grabar. Devuelve null si anduvo o el mensaje de error.
   Future<String?> start() async {
     if (state != SttState.idle) return null;
+    await _ensureLoaded();
     last = null;
     heard = false;
     level = 0;
-    port = basePort;
-    _up = runShell('sh -c "$upScript $port base" ').then<void>((_) {}, onError: (_) {}); // en paralelo al habla
+    port = portFor(dictModel);
+    _up = runShell('sh -c "$upScript $port $dictModel" ').then<void>((_) {}, onError: (_) {}); // en paralelo al habla
     final err = await native.invokeMethod<String>('sttStart');
     if (err != null) {
       last = err;
@@ -141,12 +184,13 @@ class Stt extends ChangeNotifier {
   /// Empieza a escuchar sin cortar: cada pausa de ~0,6 s emite un trozo en [chunks]. Devuelve null o el error.
   Future<String?> startStream() async {
     if (state != SttState.idle) return null;
+    await _ensureLoaded();
     last = null;
     heard = false;
     level = 0;
     pending = 0;
-    port = smallPort;
-    _up = runShell('sh -c "$upScript $port small" ').then<void>((_) {}, onError: (_) {});
+    port = portFor(convModel);
+    _up = runShell('sh -c "$upScript $port $convModel" ').then<void>((_) {}, onError: (_) {});
     final err = await native.invokeMethod<String>('sttStart', {'stream': true, 'port': port, 'lang': replyLang.value});
     if (err != null) {
       last = err;
