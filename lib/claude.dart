@@ -178,6 +178,10 @@ class Bridge extends ChangeNotifier {
 
   final voiceIds =
       <String>{}; // sesiones cuyo último mensaje se mandó con voz: al terminar el turno se lee la respuesta
+  /// Modo conversacional: sesiones orquestadoras (Haiku) → la sesión de trabajo a la que delegan, y trabajos en curso (trabajo → orquestador).
+  final orchIds = <String>{};
+  final orchWorkers = <String, ({String id, String cwd})>{};
+  final watching = <String, String>{};
   final live = <String, String>{}; // texto de la respuesta que Claude está escribiendo ahora (stream), por sesión
   final usage =
       <String, Map<String, dynamic>>{}; // última ventana de uso por nombre (five_hour, seven_day…), ver usageWindows
@@ -281,6 +285,14 @@ class Bridge extends ChangeNotifier {
               session: sessions.where((s) => s['id'] == id).firstOrNull?['title'] as String? ?? 'sin título',
               announce: voiceIds.length > 1,
             );
+          }
+          // un trabajo delegado terminó: el orquestador se entera y se lo cuenta al usuario
+          final orch = watching.remove(id);
+          final worker = orch == null ? null : orchWorkers[orch];
+          if (worker != null) {
+            final r = lastReply(events[id]!);
+            final ok = ev['is_error'] != true;
+            enqueue(orch!, worker.cwd, '[RESULTADO DEL TRABAJO]${ok ? '' : ' (terminó con error)'} ${r.length > 1500 ? r.substring(0, 1500) : r}', voice: true);
           }
           // un turno cortado a mano (DETENER) no dispara el siguiente de la cola
           if (autoSendQueue && ev['is_error'] != true) Future.microtask(() => sendNext(id));
@@ -476,6 +488,7 @@ class Bridge extends ChangeNotifier {
       'text': text,
       if (skipPerms.containsKey(id)) 'skip': skipPerms[id],
       if (voice) 'voice': true, // el puente agrega la consigna de respuestas cortas
+      if (orchIds.contains(id)) 'orch': true,
       if (files.isNotEmpty)
         'files': [
           for (final f in files) {'name': f.name, 'data': base64Encode(File(f.path).readAsBytesSync())},
@@ -698,6 +711,13 @@ final _tools = [
       },
   },
   {
+    'name': 'delegate',
+    'description':
+        'Solo en el modo conversacional: le pasa una tarea a la sesión de trabajo (la que tiene herramientas, archivos y el repo). '
+        '`task` tiene que bastarse sola: objetivo, contexto y qué devolver. El resultado llega después como mensaje.',
+    'inputSchema': _schema({'task': 'string'}),
+  },
+  {
     'name': 'projects_get',
     'description':
         'Árbol de proyectos de la lista de sesiones (JSON): cada proyecto con su `path` ("Padre/Hijo"), sus sesiones '
@@ -838,6 +858,7 @@ Future<Map<String, Object>> _call(String name, Map args, Uri from) async {
       'tabs_get' => jsonEncode(tabStore.tabs),
       'tabs_set' => await _setTabs(args['tabs']),
       'session_new' => _sessionNew(args, from),
+      'delegate' => _delegate(args, from),
       'projects_get' => jsonEncode(projectsTree()),
       'project_new' => _projectNew(args),
       'project_move' => _projectMove(args),
@@ -978,6 +999,19 @@ Future<String?> askClaude(BuildContext ctx, Map q) {
   );
 }
 
+/// `delegate` (solo el orquestador del modo conversacional): manda la tarea a la sesión de trabajo. Cuando esa sesión
+/// termine el turno, el resultado vuelve al orquestador (ver el hook de `result` en `Bridge`).
+String _delegate(Map args, Uri from) {
+  final orch = from.queryParameters['session'];
+  final worker = orch == null ? null : bridge.orchWorkers[orch];
+  if (worker == null) throw 'delegate solo existe en el modo conversacional.';
+  final task = '${args['task'] ?? ''}'.trim();
+  if (task.isEmpty) throw 'Falta `task`: la tarea, que se baste sola.';
+  bridge.watching[worker.id] = orch!;
+  bridge.enqueue(worker.id, worker.cwd, task);
+  return 'Delegado. Va a tardar: seguí conversando y cuando termine te llega un mensaje [RESULTADO DEL TRABAJO].';
+}
+
 /// `session_new`: sesión nueva (en un proyecto, si se pidió) con su mensaje inicial. No cambia la pestaña: la que
 /// llama sigue donde está y la nueva aparece en la lista de sesiones.
 String _sessionNew(Map args, Uri from) {
@@ -1110,6 +1144,10 @@ Future<String> _approve(Map args, Uri from) async {
   final input = (args['input'] as Map?) ?? {};
   final id = from.queryParameters['session'];
   final cwd = from.queryParameters['cwd'] ?? bridge.cwdOf(id) ?? '';
+  // el orquestador de voz solo puede delegar: sin diálogos que lo frenen en plena conversación
+  if (tool == 'mcp__launcher__delegate' && bridge.orchWorkers.containsKey(id)) {
+    return jsonEncode({'behavior': 'allow', 'updatedInput': input});
+  }
   if (bareTool(tool) == 'AskUserQuestion') {
     // no es un permiso: es Claude preguntando. Se responde en `answers` por texto de pregunta.
     final answers = <String, String>{};

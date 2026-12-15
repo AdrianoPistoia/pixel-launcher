@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'apps.dart';
 import 'claude.dart';
+import 'conversation.dart';
 import 'files.dart';
 import 'github.dart';
 import 'install.dart';
@@ -894,6 +895,52 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
       text: '$pre$sep$text$post',
       selection: TextSelection.collapsed(offset: pre.length + sep.length + text.length),
     );
+  }
+
+  /// Modo conversacional: diálogo con la charla en vivo. Hablás, el orquestador contesta en voz alta y delega el trabajo
+  /// a esta sesión. Cerrar el diálogo termina la conversación.
+  Future<void> _converse(String id, String cwd) async {
+    final err = await conversation.start(id, cwd);
+    if (!mounted) return;
+    if (err != null) {
+      await showPixelDialog<void>(context, 'No se pudo escuchar', (ctx) => Text(err, style: Px.text));
+      return;
+    }
+    await showPixelDialog<void>(
+      context,
+      'Conversación',
+      (ctx) => ListenableBuilder(
+        listenable: conversation,
+        builder: (_, _) {
+          final lines = conversation.lines;
+          final shown = lines.length > 6 ? lines.sublist(lines.length - 6) : lines;
+          final label = switch (conversation.state) {
+            ConvState.speaking => 'HABLANDO...',
+            ConvState.thinking => 'PENSANDO...',
+            ConvState.listening => stt.heard ? 'ESCUCHANDO ${'|' * (1 + (stt.level * 6).round())}' : 'ESCUCHANDO...',
+          };
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (user, t) in shown)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text('${user ? 'VOS' : 'CLAUDE'}: $t', style: user ? Px.text.copyWith(color: Px.dim) : Px.text),
+                ),
+              if (conversation.partial.isNotEmpty)
+                Text('VOS: ${conversation.partial}...', style: Px.text.copyWith(color: Px.dim)),
+              const SizedBox(height: 8),
+              Text(label, style: Px.text),
+              if (stt.last != null) Text(stt.last!, style: Px.text.copyWith(color: Px.dim)),
+              const SizedBox(height: 8),
+              PixelTile(autofocus: true, label: 'TERMINAR', onTap: () => Navigator.pop(ctx)),
+            ],
+          );
+        },
+      ),
+    );
+    await conversation.stop();
   }
 
   /// Dictado en vivo: sigue escuchando y agrega cada trozo (por pausa) al texto apenas se transcribe. Otro toque corta.
@@ -1889,6 +1936,11 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                 },
               ),
             if (queued.isNotEmpty) PixelTile(label: 'EN COLA (${queued.length})', onTap: () => _queueMenu(id)),
+            PixelTile(
+              leading: const PixelGlyph(_mic, size: Px.icon * 0.75),
+              label: 'CONVERSAR',
+              onTap: () => _converse(id, cwd),
+            ),
             PixelTile(label: '⚙', onTap: () => _settings(id)),
           ],
         ),

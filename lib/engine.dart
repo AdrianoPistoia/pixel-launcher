@@ -21,6 +21,15 @@ const _voice =
     '\n\n<voz>Respuesta para leer en voz alta: máximo 2 oraciones cortas, la conclusión primero, sin introducción ni resumen final. '
     'Sin markdown, tablas, listas, emojis ni código; no leas rutas, URLs ni comandos. Prohibido ofrecer ampliar, preguntar si querés '
     'algo más o proponer próximos pasos (salvo que falte un dato imprescindible).</voz>';
+/// Consigna del orquestador del modo conversacional (se suma a `stylePrompt`). Habla con el usuario por voz y delega el trabajo real.
+const orchPrompt =
+    'Sos el interlocutor de voz del usuario: una conversación hablada, como entre dos personas. El texto que recibís es la '
+    'transcripción de lo que dijo (puede traer errores de reconocimiento: si algo no cierra, repreguntá corto). Respondé en 1 o 2 '
+    'oraciones cortas, naturales, sin markdown, listas ni emojis; nada de leer rutas, URLs ni código. No tenés herramientas de '
+    'archivos ni de comandos: para todo lo que implique mirar o cambiar código, archivos, el repo o correr algo, llamá a la tool '
+    '`mcp__launcher__delegate` con una tarea que se baste sola (objetivo, contexto, qué devolver) y decile al usuario en una '
+    'frase que ya lo pusiste en marcha; seguí conversando mientras tanto. Cuando llegue un mensaje que empiece con '
+    '[RESULTADO DEL TRABAJO], contale lo esencial en 1 o 2 oraciones habladas. Nunca inventes resultados: si todavía no llegó, decí que sigue en marcha.';
 const _skill = '''---
 name: start-from-project-session
 description: Crear una sesión nueva de Claude en un proyecto de la lista de sesiones del launcher, con un primer mensaje que resume lo necesario de esta conversación. Usar cuando el usuario pida pasar el trabajo a otra sesión o proyecto, o escriba /start-from-project-session.
@@ -60,16 +69,18 @@ List<String> sessionArgs({
   required bool plugin,
   String lang = 'es',
   bool skip = false,
+  bool orch = false, // orquestador del modo conversacional: Haiku, sin tools propias, solo `delegate`
 }) => [
   '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-  '--append-system-prompt', stylePrompt(lang),
+  '--append-system-prompt', orch ? '${stylePrompt(lang)}\n\n$orchPrompt' : stylePrompt(lang),
+  if (orch) ...['--model', 'haiku', '--tools', ''],
   if (plugin) ...['--plugin-dir', Engine.pluginDir],
   '--mcp-config', mcpJson, '--permission-prompt-tool', 'mcp__launcher__approve',
   '--add-dir', Engine.attachDir,
   // la sesión se eligió "sin permisos": claude no pregunta nada (los deniedTools siguen valiendo)
   if (skip) '--dangerously-skip-permissions',
   // sin el hook guard.js (necesitaba node): lo destructivo se niega acá y las lecturas se permiten
-  '--allowedTools', 'Read', 'Glob', 'Grep', 'LS',
+  '--allowedTools', if (orch) 'mcp__launcher__delegate' else ...['Read', 'Glob', 'Grep', 'LS'],
   '--disallowedTools', ...deniedTools,
   resume ? '--resume' : '--session-id', id,
 ];
@@ -399,6 +410,7 @@ class Engine {
     s['updated'] = DateTime.now().millisecondsSinceEpoch;
     // sesión nueva (o sin proceso): vale lo que eligió el launcher; si ya corre, se cambia con la op `skip`
     if (m['skip'] is bool && !_procs.containsKey(id)) s['skip'] = m['skip'];
+    if (m['orch'] == true && !_procs.containsKey(id)) s['orch'] = true;
     _sessions[id] = s;
     await _save();
     await _dying[id]?.future; // venía de un reinicio: que el proceso viejo termine de salir
@@ -443,6 +455,7 @@ class Engine {
       plugin: _pluginOk,
       lang: await loadReplyLang(),
       skip: s['skip'] == true,
+      orch: s['orch'] == true,
     );
     final cmd =
         'mkdir -p ${sq(cwd)} && cd ${sq(cwd)} && exec '
