@@ -114,9 +114,78 @@ class Stt extends ChangeNotifier {
 
   /// Descarta la grabación sin transcribir (cerrar el diálogo).
   Future<void> cancel() async {
+    if (streaming) return stopStream();
     if (state != SttState.listening) return;
     await _sub?.cancel();
     _end();
+    await native.invokeMethod('sttCancel');
+    _set(SttState.idle);
+  }
+
+  // ── Modo continuo (base del modo conversacional): trozos por pausa, transcriptos mientras sigue grabando ──
+  bool streaming = false;
+  int pending = 0; // trozos cortados que todavía no volvieron transcriptos
+  final _chunks = StreamController<String>.broadcast();
+
+  /// Texto de cada trozo, en orden, ya sin las alucinaciones típicas de Whisper con ruido.
+  Stream<String> get chunks => _chunks.stream;
+
+  static final _junk = RegExp(
+    r'^(gracias( por (ver|mirar|escuchar)( el video)?)?|subt[ií]tulos.*|suscr[ií]be(te)?.*|thanks for watching|thank you|you|\.+|)$',
+    caseSensitive: false,
+  );
+
+  /// Empieza a escuchar sin cortar: cada pausa de ~0,6 s emite un trozo en [chunks]. Devuelve null o el error.
+  Future<String?> startStream() async {
+    if (state != SttState.idle) return null;
+    last = null;
+    heard = false;
+    level = 0;
+    pending = 0;
+    _up = runShell('sh -c "$upScript $port" ').then<void>((_) {}, onError: (_) {});
+    final err = await native.invokeMethod<String>('sttStart', {'stream': true, 'port': port, 'lang': replyLang.value});
+    if (err != null) {
+      last = err;
+      notifyListeners();
+      return err;
+    }
+    streaming = true;
+    _sub = sttEvents.stream.listen((e) {
+      switch (e['type']) {
+        case 'level':
+          level = (e['v'] as num).toDouble();
+        case 'speech':
+          heard = true;
+        case 'chunkEnd':
+          heard = false;
+          pending++;
+        case 'chunk':
+          pending = pending > 0 ? pending - 1 : 0;
+          if (e['error'] != null) {
+            last = '${e['error']}';
+          } else {
+            final t = '${e['text'] ?? ''}'.trim();
+            final ms = ((e['totalMs'] as num?) ?? 0).round();
+            last = '[${replyLang.value}] trozo de ${((e['audioMs'] as num?) ?? 0).round()} ms → $ms ms';
+            if (!_junk.hasMatch(t.replaceAll(RegExp(r'[¡!¿?.,]+$'), '').trim())) _chunks.add(t);
+          }
+        default:
+          return;
+      }
+      notifyListeners();
+    });
+    _set(SttState.listening);
+    return null;
+  }
+
+  /// Mientras habla el TTS el micrófono se ignora (sin eco); al terminar se vuelve a escuchar.
+  Future<void> setPaused(bool p) => native.invokeMethod('sttPause', {'paused': p});
+
+  /// Deja de escuchar. Los trozos que ya se cortaron igual llegan a [chunks] si el servidor los alcanza.
+  Future<void> stopStream() async {
+    if (!streaming) return;
+    streaming = false;
+    await _sub?.cancel();
     await native.invokeMethod('sttCancel');
     _set(SttState.idle);
   }

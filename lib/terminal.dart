@@ -850,6 +850,18 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                     onTap: () => _dictate(ctx, input),
                   ),
                 ),
+                ListenableBuilder(
+                  listenable: stt,
+                  builder: (_, _) => PixelTile(
+                    leading: const PixelGlyph(_mic, size: Px.icon * 0.75),
+                    label: stt.streaming
+                        ? 'EN VIVO ${stt.heard ? '|' * (1 + (stt.level * 6).round()) : '...'}${stt.pending > 0 ? ' (${stt.pending})' : ''} · CORTAR'
+                        : 'EN VIVO',
+                    selected: stt.streaming,
+                    pulse: stt.streaming,
+                    onTap: () => _dictateLive(ctx, input),
+                  ),
+                ),
                 PixelTile(label: 'ENVIAR', onTap: () => Navigator.pop(ctx, input.text)),
               ],
             ),
@@ -882,6 +894,25 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
       text: '$pre$sep$text$post',
       selection: TextSelection.collapsed(offset: pre.length + sep.length + text.length),
     );
+  }
+
+  /// Dictado en vivo: sigue escuchando y agrega cada trozo (por pausa) al texto apenas se transcribe. Otro toque corta.
+  Future<void> _dictateLive(BuildContext ctx, TextEditingController input) async {
+    if (stt.streaming) return stt.stopStream();
+    if (stt.state != SttState.idle) return;
+    final sub = stt.chunks.listen((t) {
+      if (!ctx.mounted || t.isEmpty) return;
+      final v = input.text;
+      input.value = TextEditingValue(
+        text: v.isEmpty || v.endsWith(' ') || v.endsWith('\n') ? '$v$t' : '$v $t',
+      );
+      input.selection = TextSelection.collapsed(offset: input.text.length);
+    });
+    if (await stt.startStream() != null) return sub.cancel();
+    while (stt.streaming && ctx.mounted) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+    await sub.cancel();
   }
 
   static String _size(int b) => b >= 1 << 20 ? '${(b / (1 << 20)).toStringAsFixed(1)} MB' : '${(b / 1024).ceil()} KB';

@@ -33,7 +33,12 @@ object SttMic {
     private var lastLoud = 0
 
     /** [onEvent]: ("level", 0..1) ~10 veces por segundo, ("speech", 1) al empezar a hablar, ("end", 0 sin voz | 1 con voz). */
-    fun start(onEvent: (String, Double) -> Unit): String? {
+    @Volatile var paused = false // modo continuo: mientras habla el TTS el micrófono se ignora (sin eco)
+    private const val CHUNK_SILENCE_FRAMES = 30 // 0,6 s de pausa corta un trozo en modo continuo
+    private const val CHUNK_MAX_FRAMES = 1250 // 25 s hablando sin pausa: se corta igual
+
+    /** [onChunk] != null = modo continuo: cada pausa entrega el audio de un trozo y la grabación sigue hasta [finish]. */
+    fun start(onEvent: (String, Double) -> Unit, onChunk: ((ShortArray) -> Unit)? = null): String? {
         stopRec()
         val min = AudioRecord.getMinBufferSize(SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val r = try {
@@ -50,6 +55,12 @@ object SttMic {
                 var got = 0
                 while (got < FRAME && running) { val k = r.read(f, got, FRAME - got); if (k <= 0) { running = false; break }; got += k }
                 if (got < FRAME) break
+                if (onChunk != null) {
+                    if (paused) { n = 0; spoke = false; loudRun = 0; silent = 0; speechStart = -1; continue } // habla el TTS: se descarta
+                    if (!spoke && n > SR * 2) { // sin voz: solo se guarda el aire previo (0,4 s) para no perder el inicio
+                        val keep = SR * 4 / 10; System.arraycopy(pcm, n - keep, pcm, 0, keep); n = keep
+                    }
+                }
                 if (n + FRAME > MAX_SAMPLES) { onEvent("end", if (spoke) 1.0 else 0.0); break }
                 System.arraycopy(f, 0, pcm, n, FRAME); n += FRAME; frames++
                 var s = 0.0; for (v in f) s += v.toDouble() * v; val rms = sqrt(s / FRAME)
@@ -60,8 +71,15 @@ object SttMic {
                 if (rms > th) {
                     loudRun++; silent = 0; lastLoud = n
                     if (!spoke && loudRun >= 3) { spoke = true; speechStart = n - 3 * FRAME; onEvent("speech", 1.0) }
-                } else { loudRun = 0; if (spoke) silent++ else if (frames > NO_SPEECH_FRAMES) { onEvent("end", 0.0); break } }
-                if (spoke && silent >= END_SILENCE_FRAMES) { onEvent("end", 1.0); break }
+                } else { loudRun = 0; if (spoke) silent++ else if (onChunk == null && frames > NO_SPEECH_FRAMES) { onEvent("end", 0.0); break } }
+                if (onChunk != null) {
+                    // modo continuo: una pausa (o 25 s seguidos) entrega el trozo y sigue escuchando
+                    if (spoke && (silent >= CHUNK_SILENCE_FRAMES || (n - speechStart) / FRAME >= CHUNK_MAX_FRAMES)) {
+                        val pad = SR * 3 / 10; val a = max(0, speechStart - pad); val b = minOf(n, lastLoud + pad)
+                        if (b - a >= SR / 5) onChunk(pcm.copyOfRange(a, b))
+                        n = 0; spoke = false; loudRun = 0; silent = 0; speechStart = -1; onEvent("chunkEnd", 0.0)
+                    }
+                } else if (spoke && silent >= END_SILENCE_FRAMES) { onEvent("end", 1.0); break }
             }
         }.also { it.isDaemon = true; it.start() }
         return null

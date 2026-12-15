@@ -124,8 +124,19 @@ class MainActivity : FlutterActivity() {
                 "extDir" -> result.success(getExternalFilesDir(null)?.absolutePath)
                 // Voz a texto: graba (pide el permiso si falta) y avisa por "sttEvent" (level / speech / end).
                 "sttStart" -> {
+                    val stream = call.argument<Boolean>("stream") == true
+                    val port = call.argument<Int>("port") ?: 5701
+                    val lang = call.argument<String>("lang") ?: "es"
+                    // modo continuo: cada trozo se transcribe (uno por vez, en orden) mientras la grabación sigue
+                    val onChunk: ((ShortArray) -> Unit)? = if (!stream) null else { audio ->
+                        writer.execute {
+                            val r = try { SttMic.transcribe(port, lang, audio, 20000) } catch (e: Exception) { mapOf("error" to (e.message ?: e.toString())) }
+                            runOnUiThread { chan?.invokeMethod("sttEvent", mapOf("type" to "chunk") + r) }
+                        }
+                    }
                     val go = {
-                        val e = SttMic.start { k, v -> runOnUiThread { chan?.invokeMethod("sttEvent", mapOf("type" to k, "v" to v)) } }
+                        SttMic.paused = false
+                        val e = SttMic.start({ k, v -> runOnUiThread { chan?.invokeMethod("sttEvent", mapOf("type" to k, "v" to v)) } }, onChunk)
                         result.success(e)
                     }
                     if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) go()
@@ -143,6 +154,7 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.success(r) }
                     }
                 }
+                "sttPause" -> { SttMic.paused = call.argument<Boolean>("paused") == true; result.success(null) }
                 "sttCancel" -> { SttMic.finish(); result.success(null) }
                 "ttsModels" -> result.success(SherpaTts.models(this))
                 // Habla con un modelo neuronal; responde al terminar con las métricas (o {error}).
