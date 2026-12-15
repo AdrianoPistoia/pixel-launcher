@@ -16,6 +16,7 @@ import 'lang.dart';
 import 'login.dart';
 import 'markdown.dart';
 import 'pad.dart';
+import 'progress.dart';
 import 'projects.dart';
 import 'stt.dart';
 import 'tabs.dart';
@@ -397,14 +398,22 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
           nextTerminalView(widget.tab);
           return KeyEventResult.handled;
         },
-        child: switch (c['view'] ?? 'chat') {
-          'buscar' => const TerminalPage(),
-          'app' => _app(c),
-          _ when !bridge.connected || showSteps => _setup(),
-          _ when session == null => _sessions(),
-          _ when c['split'] == true && MediaQuery.orientationOf(context) == Orientation.landscape => _split(c),
-          _ => _chat(session, c['cwd'] as String? ?? '/root'),
-        },
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: switch (c['view'] ?? 'chat') {
+                'buscar' => const TerminalPage(),
+                'app' => _app(c),
+                _ when !bridge.connected || showSteps => _setup(),
+                _ when session == null => _sessions(),
+                _ when c['split'] == true && MediaQuery.orientationOf(context) == Orientation.landscape => _split(c),
+                _ => _chat(session, c['cwd'] as String? ?? '/root'),
+              },
+            ),
+            // barras de progreso de los procesos en curso: solo dentro de las sesiones
+            if (bridge.connected && !showSteps && (c['view'] ?? 'chat') == 'chat') const Positioned.fill(child: ProgressDrawer()),
+          ],
+        ),
       );
     },
   );
