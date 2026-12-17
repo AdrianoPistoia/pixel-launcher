@@ -2221,7 +2221,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                   ),
                 ),
               ],
-              // TTS: voz de entrada y salida; al desplegarla salen los modelos Whisper (voz a texto) para el dictado y la conversación
+              // TTS: voz de entrada y salida; al desplegarla salen los modelos de voz a texto (Whisper en el NPU, Vosk y Parakeet en CPU) para el dictado y la conversación
               gap(
                 PixelTile(
                   label: ttsOpen ? '▾ TTS' : '▸ TTS',
@@ -2239,7 +2239,7 @@ class _TerminalTabState extends State<TerminalTab> with TickerProviderStateMixin
                         label:
                             '${conv ? 'STT CONVERSACIÓN' : 'STT DICTADO'}: ${(conv ? stt.convModel : stt.dictModel).toUpperCase()} · ${Stt.infoOf(conv ? stt.convModel : stt.dictModel)}',
                         maxLines: null,
-                        onTap: () => showPixelMenu(ctx, conv ? 'Modelo Whisper de la conversación' : 'Modelo Whisper del dictado', [
+                        onTap: () => showPixelMenu(ctx, conv ? 'Modelo STT de la conversación' : 'Modelo STT del dictado', [
                           for (final m in stt.installed) ('${m.toUpperCase()} · ${Stt.infoOf(m)}', () => stt.setModel(m, conversation: conv)),
                         ]),
                       ),

@@ -116,6 +116,22 @@ object SttMic {
         return ShortArray(a.size) { (a[it] * g).toInt().coerceIn(-32768, 32767).toShort() }
     }
 
+    /** Modelos locales (Vosk, Parakeet con sherpa-onnx en el shell): deja el audio normalizado en un WAV 16 kHz mono que el shell lee. Devuelve {wav, audioMs} o {error}. */
+    fun saveWav(dir: java.io.File, raw: ShortArray): Map<String, Any?> {
+        val audio = normalized(raw)
+        return try {
+            dir.mkdirs()
+            val f = java.io.File(dir, "utt-${System.nanoTime()}.wav")
+            val b = ByteBuffer.allocate(44 + audio.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+            b.put("RIFF".toByteArray()); b.putInt(36 + audio.size * 2); b.put("WAVEfmt ".toByteArray())
+            b.putInt(16); b.putShort(1); b.putShort(1); b.putInt(SR); b.putInt(SR * 2); b.putShort(2); b.putShort(16)
+            b.put("data".toByteArray()); b.putInt(audio.size * 2)
+            for (v in audio) b.putShort(v)
+            f.writeBytes(b.array()); f.setReadable(true, false)
+            mapOf("wav" to f.absolutePath, "audioMs" to audio.size * 1000 / SR)
+        } catch (e: Exception) { mapOf("error" to "no se pudo guardar el audio: ${e.message}") }
+    }
+
     /** Manda [audio] al servidor y devuelve {text, ms...} o {error}. Reintenta la conexión mientras el servidor carga. */
     fun transcribe(port: Int, lang: String, raw: ShortArray, connectTimeoutMs: Int): Map<String, Any?> {
         val audio = normalized(raw)

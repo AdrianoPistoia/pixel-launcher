@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -26,8 +27,33 @@ class Stt extends ChangeNotifier {
   static int portFor(String m) => switch (m) { 'base' => 5701, 'small' => 5702, 'medium' => 5703, 'turbo' => 5704, _ => 5709 };
 
   /// Lo medido en el NPU (docs: stt-npu/README_MIC.md); los que no están salen como "sin medir".
-  static const modelInfo = {'base': '0,25 GB · error 10,6 %', 'small': '0,67 GB · error 5,5 %'};
+  static const modelInfo = {
+    'base': '0,25 GB · error 10,6 %',
+    'small': '0,67 GB · error 5,5 %',
+    'vosk': '0,06 GB · CPU · solo inglés · RTF 0,09',
+    'parakeet': '0,13 GB · CPU · solo inglés · RTF 0,02',
+  };
   static String infoOf(String m) => modelInfo[m] ?? 'sin medir';
+
+  /// Vosk y Parakeet CTC no usan servidor del NPU: sherpa-onnx corre en el shell sobre un WAV por frase (`tools/stt-sherpa`).
+  static const localModels = ['vosk', 'parakeet'];
+  static bool isLocal(String m) => localModels.contains(m);
+  static const _sherpaRoot = '$pixelRoot/work/stt-sherpa';
+  static const sherpaScript = '$_sherpaRoot/scripts/stt_sherpa.sh';
+
+  /// Lista de modelos de la selección: los Whisper instalados primero y después los locales que estén instalados.
+  static List<String> mergeInstalled(List<String> whisper, List<String> local) => [...whisper.where((m) => !isLocal(m)), ...local];
+
+  /// Texto de la línea JSON que imprime `stt_sherpa.sh` ('' si no se pudo leer).
+  static String textFromSherpa(String out) {
+    for (final l in out.split('\n')) {
+      if (!l.startsWith('{')) continue;
+      try {
+        return '${(jsonDecode(l) as Map)['text'] ?? ''}'.trim();
+      } catch (_) {}
+    }
+    return '';
+  }
 
   /// Modelo del dictado de un toque y del modo continuo/conversación (SYS > TTS); se guardan.
   String dictModel = 'base', convModel = 'small';
@@ -49,8 +75,26 @@ class Stt extends ChangeNotifier {
       'for d in $_sttRoot/models/*/; do [ -f \$d/enc_lns.onnx.ctx.onnx ] && [ -f \$d/dec_step_S224_head_kv16.onnx.ctx.onnx ] && [ -f \$d/tok.bin ] && basename \$d; done',
     );
     final l = '${r?['out'] ?? ''}'.split('\n').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
-    if (l.isNotEmpty) installed = l;
+    final loc = await runShell(
+      '[ -f $_sherpaRoot/models/vosk/am/final.int8.onnx ] && echo vosk; [ -f $_sherpaRoot/models/parakeet/model.int8.onnx ] && echo parakeet;',
+    );
+    final lo = '${loc?['out'] ?? ''}'.split('\n').map((s) => s.trim()).where(isLocal).toList();
+    if (l.isNotEmpty || lo.isNotEmpty) installed = mergeInstalled(l.isNotEmpty ? l : installed, lo);
     notifyListeners();
+  }
+
+  /// Transcribe en el shell el WAV que dejó el micrófono con [model] (Vosk o Parakeet) y borra el archivo. {text, totalMs} o {error}.
+  Future<Map<String, Object?>> localTranscribe(String model, String wav) async {
+    final t0 = DateTime.now();
+    try {
+      final r = await runShell('sh -c "$sherpaScript $model $wav"; rm -f $wav');
+      final out = '${r?['out'] ?? ''}';
+      if (r == null) return {'error': 'sin respuesta del shell'};
+      if (out.contains('ERR ')) return {'error': out.trim()};
+      return {'text': textFromSherpa(out), 'totalMs': DateTime.now().difference(t0).inMilliseconds};
+    } catch (e) {
+      return {'error': '$e'};
+    }
   }
 
   Future<void> setModel(String m, {required bool conversation}) async {
@@ -91,7 +135,7 @@ class Stt extends ChangeNotifier {
     heard = false;
     level = 0;
     port = portFor(dictModel);
-    _up = runShell('sh -c "$upScript $port $dictModel" ').then<void>((_) {}, onError: (_) {}); // en paralelo al habla
+    _up = isLocal(dictModel) ? Future<void>.value() : runShell('sh -c "$upScript $port $dictModel" ').then<void>((_) {}, onError: (_) {}); // en paralelo al habla
     final err = await native.invokeMethod<String>('sttStart');
     if (err != null) {
       last = err;
@@ -133,7 +177,14 @@ class Stt extends ChangeNotifier {
     try {
       await _up;
       var lang = replyLang.value;
-      var r = await native.invokeMethod<Map>('sttFinish', {'port': port, 'lang': lang, 'waitMs': 20000});
+      final local = isLocal(dictModel);
+      var r = await native.invokeMethod<Map>('sttFinish', {'port': port, 'lang': lang, 'waitMs': 20000, 'local': local});
+      if (local && r?['wav'] != null) {
+        // Vosk/Parakeet: el micrófono dejó un WAV y el shell lo transcribe con sherpa-onnx
+        final t = await localTranscribe(dictModel, '${r!['wav']}');
+        last = t['error'] == null ? '[$dictModel] ${((r['audioMs'] as num?) ?? 0).round()} ms de audio → ${t['totalMs']} ms' : null;
+        r = {...r, ...t};
+      }
       if (r?['error'] == 'unsupported_lang' && lang != 'es') {
         // sin voz en ese idioma: se reintenta en español (el idioma por defecto del launcher)
         lang = 'es';
@@ -147,6 +198,7 @@ class Stt extends ChangeNotifier {
         last = 'no se oyó voz';
         return '';
       }
+      if (local) return '${r['text']}'.trim();
       String f(String k) => ((r![k] as num?) ?? 0).round().toString();
       last = '[$lang] ${f('audioMs')} ms de audio → ${f('totalMs')} ms (mel ${f('melMs')}, enc ${f('encMs')}, decoder ${f('stepsMs')}, conexión ${f('connectMs')})';
       return '${r['text']}'.trim();
@@ -181,6 +233,20 @@ class Stt extends ChangeNotifier {
     caseSensitive: false,
   );
 
+  Future<void> _localChain = Future<void>.value();
+
+  void _onChunk(Map e) {
+    pending = pending > 0 ? pending - 1 : 0;
+    if (e['error'] != null) {
+      last = '${e['error']}';
+      return;
+    }
+    final t = '${e['text'] ?? ''}'.trim();
+    final ms = ((e['totalMs'] as num?) ?? 0).round();
+    last = '[${isLocal(convModel) ? convModel : replyLang.value}] trozo de ${((e['audioMs'] as num?) ?? 0).round()} ms → $ms ms';
+    if (!_junk.hasMatch(t.replaceAll(RegExp(r'[¡!¿?.,]+$'), '').trim())) _chunks.add(t);
+  }
+
   /// Empieza a escuchar sin cortar: cada pausa de ~0,6 s emite un trozo en [chunks]. Devuelve null o el error.
   Future<String?> startStream() async {
     if (state != SttState.idle) return null;
@@ -190,8 +256,9 @@ class Stt extends ChangeNotifier {
     level = 0;
     pending = 0;
     port = portFor(convModel);
-    _up = runShell('sh -c "$upScript $port $convModel" ').then<void>((_) {}, onError: (_) {});
-    final err = await native.invokeMethod<String>('sttStart', {'stream': true, 'port': port, 'lang': replyLang.value});
+    final local = isLocal(convModel);
+    _up = local ? Future<void>.value() : runShell('sh -c "$upScript $port $convModel" ').then<void>((_) {}, onError: (_) {});
+    final err = await native.invokeMethod<String>('sttStart', {'stream': true, 'port': port, 'lang': replyLang.value, 'local': local});
     if (err != null) {
       last = err;
       notifyListeners();
@@ -208,15 +275,16 @@ class Stt extends ChangeNotifier {
           heard = false;
           pending++;
         case 'chunk':
-          pending = pending > 0 ? pending - 1 : 0;
-          if (e['error'] != null) {
-            last = '${e['error']}';
-          } else {
-            final t = '${e['text'] ?? ''}'.trim();
-            final ms = ((e['totalMs'] as num?) ?? 0).round();
-            last = '[${replyLang.value}] trozo de ${((e['audioMs'] as num?) ?? 0).round()} ms → $ms ms';
-            if (!_junk.hasMatch(t.replaceAll(RegExp(r'[¡!¿?.,]+$'), '').trim())) _chunks.add(t);
+          if (e['wav'] != null) {
+            // local: se transcriben de a uno, en orden, en el shell
+            _localChain = _localChain.then((_) async {
+              final t = await localTranscribe(convModel, '${e['wav']}');
+              _onChunk({...e, ...t});
+              notifyListeners();
+            });
+            return;
           }
+          _onChunk(e);
         default:
           return;
       }

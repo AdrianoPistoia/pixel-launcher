@@ -135,10 +135,13 @@ class MainActivity : FlutterActivity() {
                     val stream = call.argument<Boolean>("stream") == true
                     val port = call.argument<Int>("port") ?: 5701
                     val lang = call.argument<String>("lang") ?: "es"
+                    val local = call.argument<Boolean>("local") == true // Vosk/Parakeet: se guarda un WAV y Dart lo transcribe en el shell
                     // modo continuo: cada trozo se transcribe (uno por vez, en orden) mientras la grabación sigue
                     val onChunk: ((ShortArray) -> Unit)? = if (!stream) null else { audio ->
                         writer.execute {
-                            val r = try { SttMic.transcribe(port, lang, audio, 20000) } catch (e: Exception) { mapOf("error" to (e.message ?: e.toString())) }
+                            val r = try {
+                                if (local) SttMic.saveWav(java.io.File(getExternalFilesDir(null), "stt"), audio) else SttMic.transcribe(port, lang, audio, 20000)
+                            } catch (e: Exception) { mapOf("error" to (e.message ?: e.toString())) }
                             runOnUiThread { chan?.invokeMethod("sttEvent", mapOf("type" to "chunk") + r) }
                         }
                     }
@@ -155,10 +158,13 @@ class MainActivity : FlutterActivity() {
                     val port = call.argument<Int>("port") ?: 5701
                     val lang = call.argument<String>("lang") ?: "es"
                     val wait = call.argument<Int>("waitMs") ?: 20000
+                    val local = call.argument<Boolean>("local") == true
                     val audio = SttMic.finish()
                     if (audio == null) result.success(mapOf("text" to "", "noSpeech" to true))
                     else writer.execute {
-                        val r = try { SttMic.transcribe(port, lang, audio, wait) } catch (e: Exception) { mapOf("error" to (e.message ?: e.toString())) }
+                        val r = try {
+                            if (local) SttMic.saveWav(java.io.File(getExternalFilesDir(null), "stt"), audio) else SttMic.transcribe(port, lang, audio, wait)
+                        } catch (e: Exception) { mapOf("error" to (e.message ?: e.toString())) }
                         runOnUiThread { result.success(r) }
                     }
                 }
